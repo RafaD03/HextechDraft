@@ -15,12 +15,21 @@
     "electron": "electron .",
     "electron:start": "npm run build && electron .",
     "electron:dev": "concurrently -k -n vite,electron -c cyan,yellow \"vite --host 127.0.0.1 --port 5174 --strictPort\" \"wait-on http://127.0.0.1:5174 && electron . --dev-url=http://127.0.0.1:5174\"",
-    "dist:win": "npm run build && electron-builder --win"
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "release": "node scripts/release.mjs"
   },
   "build": {
     "appId": "com.hextechdraft.app",
     "productName": "HextechDraft",
     "copyright": "Copyright © 2026 HextechDraft",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "RafaD03",
+        "repo": "HextechDraft",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -58,6 +67,7 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

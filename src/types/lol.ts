@@ -434,6 +434,21 @@ export interface OverlayDataSnapshot {
   }[]
 }
 
+export interface UpdaterState {
+  status:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'downloading'
+    | 'downloaded'
+    | 'up-to-date'
+    | 'error'
+  currentVersion: string
+  latestVersion: string | null
+  percent: number
+  message: string | null
+}
+
 export interface ElectronWindowState {
   alwaysOnTop: boolean
   width: number
@@ -466,6 +481,10 @@ export interface HextechElectronApi {
   syncOverlayData: (data: OverlayDataSnapshot) => void
   getOverlayData: () => Promise<OverlayDataSnapshot | null>
   getLiveGameData: () => Promise<LiveGameSnapshot | null>
+  getUpdaterState: () => Promise<UpdaterState>
+  checkForUpdates: () => Promise<UpdaterState>
+  installUpdate: () => Promise<boolean>
+  onUpdaterStatus: (callback: (state: UpdaterState) => void) => () => void
   onLiveGameUpdate: (callback: (snapshot: LiveGameSnapshot | null) => void) => () => void
   onOverlayState: (callback: (state: OverlayState) => void) => () => void
   onOverlayData: (callback: (data: OverlayDataSnapshot) => void) => () => void

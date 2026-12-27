@@ -4,6 +4,8 @@ import {
   Globe,
   Keyboard,
   KeyRound,
+  Loader2,
+  RefreshCw,
   Save,
   Settings,
   Trash2,
@@ -11,11 +13,20 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { OVERLAY_SHORTCUT_OPTIONS, RIOT_REGIONS } from '../data/constants'
-import type { OverlayShortcut, RiotApiSettings, RiotRegion } from '../types/lol'
+import type {
+  OverlayShortcut,
+  RiotApiSettings,
+  RiotRegion,
+  UpdaterState,
+} from '../types/lol'
 
 interface SettingsModalProps {
   isOpen: boolean
   settings: RiotApiSettings
+  updaterState: UpdaterState
+  isDesktop: boolean
+  onCheckUpdates: () => void
+  onInstallUpdate: () => void
   onSave: (next: RiotApiSettings) => void
   onClose: () => void
 }
@@ -23,6 +34,10 @@ interface SettingsModalProps {
 export function SettingsModal({
   isOpen,
   settings,
+  updaterState,
+  isDesktop,
+  onCheckUpdates,
+  onInstallUpdate,
   onSave,
   onClose,
 }: SettingsModalProps) {
@@ -202,6 +217,50 @@ export function SettingsModal({
             <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
               <strong className="text-emerald-300">No es obligatoria:</strong> el scouting funciona 100% automático vía LCU API sin API Key.
             </p>
+          </div>
+
+          {/* App Version & Manual Update Check */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0b111e]/90 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#f0e6d2]">
+                HextechDraft v{updaterState.currentVersion}
+              </div>
+              <p className="truncate text-[11px] text-slate-400">
+                {updaterState.message ||
+                  'Actualizaciones automáticas conectadas a GitHub Releases.'}
+              </p>
+            </div>
+
+            {isDesktop && (
+              updaterState.status === 'downloaded' ? (
+                <button
+                  type="button"
+                  onClick={onInstallUpdate}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 transition hover:brightness-110"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Reiniciar y actualizar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={
+                    updaterState.status === 'checking' ||
+                    updaterState.status === 'downloading'
+                  }
+                  onClick={onCheckUpdates}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-[#141d30] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-[#0ac8b9]/60 hover:text-[#0ac8b9] disabled:opacity-60"
+                >
+                  {updaterState.status === 'checking' ||
+                  updaterState.status === 'downloading' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  Buscar actualizaciones
+                </button>
+              )
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-4">

@@ -38,6 +38,7 @@ import { buildDemoScoutPlayers } from './utils/demoScouting'
 import { SettingsModal } from './components/SettingsModal'
 import { TeamCompPanel } from './components/TeamCompPanel'
 import { TierListView } from './components/TierListView'
+import { UpdateBanner } from './components/UpdateBanner'
 import { ROLE_LABELS, ROLES, SAMPLE_ENEMY_DRAFTS } from './data/constants'
 import { createFallbackAssets, loadDataDragonAssets } from './services/ddragon'
 import type {
@@ -53,6 +54,7 @@ import type {
   Role,
   ScoutPlayerReport,
   TeamDraft,
+  UpdaterState,
 } from './types/lol'
 import { analyzeTeamComps, getBanSuggestions } from './utils/draftAnalysis'
 import { buildSituationalItems } from './utils/itemBuilds'
@@ -162,6 +164,16 @@ export function App() {
   const [simLiveEnabled, setSimLiveEnabled] = useState(false)
   const [simScenarioIndex, setSimScenarioIndex] = useState(0)
 
+  // Auto-updater state (electron-updater)
+  const [updaterState, setUpdaterState] = useState<UpdaterState>({
+    status: 'idle',
+    currentVersion: '1.0.0',
+    latestVersion: null,
+    percent: 0,
+    message: null,
+  })
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
+
   // Persisted Champion Pool
   const [championPool, setChampionPool] = useState<ChampionPool>(() => loadChampionPool())
   const [prioritizePool, setPrioritizePool] = useState(true)
@@ -259,10 +271,23 @@ export function App() {
       })
       .catch(() => {})
 
+    api
+      .getUpdaterState?.()
+      .then((st) => {
+        if (active && st) setUpdaterState(st)
+      })
+      .catch(() => {})
+
     const unsubStatus = api.onLcuStatus((status) => setLcuStatus(status))
     const unsubChampSelect = api.onChampSelect((session) => setLcuSession(session))
     const unsubOverlay = api.onOverlayState?.((st) => setOverlayState(st))
     const unsubLiveGame = api.onLiveGameUpdate?.((snap) => setLiveGameData(snap ?? null))
+    const unsubUpdater = api.onUpdaterStatus?.((st) => {
+      setUpdaterState(st)
+      if (st.status === 'available' || st.status === 'downloaded') {
+        setUpdateBannerDismissed(false)
+      }
+    })
 
     return () => {
       active = false
@@ -270,6 +295,7 @@ export function App() {
       unsubChampSelect()
       if (unsubOverlay) unsubOverlay()
       if (unsubLiveGame) unsubLiveGame()
+      if (unsubUpdater) unsubUpdater()
     }
   }, [])
 
@@ -567,6 +593,21 @@ export function App() {
   const handleStopSimulation = () => {
     setSimLiveEnabled(false)
     showToast('Simulación de partida en vivo detenida.', 'info')
+  }
+
+  const handleCheckForUpdates = async () => {
+    const api = window.hextechElectron
+    if (!api?.checkForUpdates) return
+    setUpdateBannerDismissed(false)
+    const st = await api.checkForUpdates()
+    setUpdaterState(st)
+    if (st.message) {
+      showToast(st.message, st.status === 'error' ? 'error' : 'info')
+    }
+  }
+
+  const handleInstallUpdate = async () => {
+    await window.hextechElectron?.installUpdate?.()
   }
 
   const handleToggleOverlay = async () => {
@@ -1255,6 +1296,14 @@ export function App() {
             : 'max-w-[1440px] space-y-5 px-4 py-5 sm:px-6'
         }`}
       >
+        {/* Discrete Auto-Update Notification Banner */}
+        <UpdateBanner
+          updaterState={updaterState}
+          dismissed={updateBannerDismissed}
+          onInstall={handleInstallUpdate}
+          onDismiss={() => setUpdateBannerDismissed(true)}
+        />
+
         {/* Live Match / Champ Select Banner */}
         {isLiveMatchBanner && (
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#0ac8b9]/45 bg-gradient-to-r from-[#0ac8b9]/15 via-[#112238] to-[#0f1a2d] px-3.5 py-2.5 text-xs">
@@ -1626,6 +1675,10 @@ export function App() {
           key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}`}
           isOpen
           settings={riotSettings}
+          updaterState={updaterState}
+          isDesktop={isDesktop}
+          onCheckUpdates={handleCheckForUpdates}
+          onInstallUpdate={handleInstallUpdate}
           onSave={handleSaveSettings}
           onClose={() => setSettingsModalOpen(false)}
         />

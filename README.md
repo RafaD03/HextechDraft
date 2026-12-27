@@ -52,8 +52,12 @@ npm run dev
 # 3. Modo escritorio (compila y abre Electron)
 npm run electron:start
 
-# 4. Generar instalador .exe para Windows en /release
+# 4. Generar instalador .exe + latest.yml para Windows en /release
 npm run dist:win
+
+# 5. Publicar nueva versión (compila y sube .exe + .blockmap + latest.yml a GitHub Releases)
+npm run release          # publica la versión actual de package.json
+npm run release -- patch # sube versión (ej. 1.0.0 -> 1.0.1), compila y publica
 ```
 
 ---

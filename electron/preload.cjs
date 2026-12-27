@@ -17,6 +17,14 @@ contextBridge.exposeInMainWorld('hextechElectron', {
   syncOverlayData: (data) => ipcRenderer.send('overlay:sync-data', data),
   getOverlayData: () => ipcRenderer.invoke('overlay:get-data'),
   getLiveGameData: () => ipcRenderer.invoke('live-game:get-data'),
+  getUpdaterState: () => ipcRenderer.invoke('updater:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (callback) => {
+    const handler = (_event, state) => callback(state)
+    ipcRenderer.on('updater:status', handler)
+    return () => ipcRenderer.removeListener('updater:status', handler)
+  },
   onLiveGameUpdate: (callback) => {
     const handler = (_event, snapshot) => callback(snapshot)
     ipcRenderer.on('live-game:update', handler)

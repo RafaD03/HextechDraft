@@ -1,4 +1,5 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron')
+const { autoUpdater } = require('electron-updater')
 const path = require('node:path')
 const { LcuWatcher } = require('./lcu.cjs')
 const { LiveClientWatcher } = require('./liveClient.cjs')
@@ -22,6 +23,122 @@ let overlayVisible = false
 let activeOverlayShortcut = DEFAULT_OVERLAY_SHORTCUT
 let activeAccelerator = SHORTCUT_TO_ACCELERATOR[DEFAULT_OVERLAY_SHORTCUT]
 let shortcutRegistered = false
+let updaterState = {
+  status: 'idle',
+  currentVersion: app.getVersion(),
+  latestVersion: null,
+  percent: 0,
+  message: null,
+}
+
+function setUpdaterState(patch) {
+  updaterState = {
+    ...updaterState,
+    ...patch,
+    currentVersion: app.getVersion(),
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', updaterState)
+  }
+}
+
+function setupAutoUpdater() {
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.allowPrerelease = false
+
+  autoUpdater.on('checking-for-update', () => {
+    setUpdaterState({
+      status: 'checking',
+      message: 'Comprobando actualizaciones...',
+    })
+  })
+
+  autoUpdater.on('update-available', (info) => {
+    setUpdaterState({
+      status: 'available',
+      latestVersion: info?.version || null,
+      percent: 0,
+      message: `Nueva versión v${info?.version || ''} disponible — Descargando...`,
+    })
+  })
+
+  autoUpdater.on('update-not-available', () => {
+    setUpdaterState({
+      status: 'up-to-date',
+      latestVersion: app.getVersion(),
+      percent: 0,
+      message: 'Ya tienes la última versión instalada.',
+    })
+  })
+
+  autoUpdater.on('download-progress', (progress) => {
+    const pct = Math.max(0, Math.min(100, Math.round(progress?.percent || 0)))
+    setUpdaterState({
+      status: 'downloading',
+      percent: pct,
+      message: `Descargando actualización v${updaterState.latestVersion || ''} (${pct}%)...`,
+    })
+  })
+
+  autoUpdater.on('update-downloaded', (info) => {
+    setUpdaterState({
+      status: 'downloaded',
+      latestVersion: info?.version || updaterState.latestVersion,
+      percent: 100,
+      message: `Actualización v${info?.version || updaterState.latestVersion || ''} lista para instalar.`,
+    })
+  })
+
+  autoUpdater.on('error', (err) => {
+    setUpdaterState({
+      status: 'error',
+      message: err?.message ? `Error al comprobar actualizaciones: ${err.message}` : 'No se pudo comprobar actualizaciones.',
+    })
+  })
+
+  ipcMain.handle('updater:get-state', () => ({ ...updaterState }))
+
+  ipcMain.handle('updater:check', async () => {
+    if (!app.isPackaged) {
+      setUpdaterState({
+        status: 'up-to-date',
+        latestVersion: app.getVersion(),
+        message: 'Modo desarrollo local: las actualizaciones automáticas se activan en la app instalada (.exe).',
+      })
+      return { ...updaterState }
+    }
+    try {
+      await autoUpdater.checkForUpdates()
+    } catch (err) {
+      setUpdaterState({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Error buscando actualizaciones.',
+      })
+    }
+    return { ...updaterState }
+  })
+
+  ipcMain.handle('updater:install', () => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.destroy()
+      overlayWindow = null
+    }
+    if (lcuWatcher) lcuWatcher.stop()
+    if (liveClientWatcher) liveClientWatcher.stop()
+    autoUpdater.quitAndInstall(false, true)
+    return true
+  })
+
+  // Automatically check in the background in production packaged builds
+  if (app.isPackaged) {
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch(() => {
+        // Silent background check failure if offline
+      })
+    }, 5000)
+  }
+}
 
 function getDevUrl() {
   const devUrlArg = process.argv.find((a) => a.startsWith('--dev-url='))
@@ -375,6 +492,7 @@ app.whenReady().then(() => {
   setupWindowIpc()
   setupLcuBridge()
   setupOverlayShortcut()
+  setupAutoUpdater()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
