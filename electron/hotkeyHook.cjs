@@ -1,154 +1,140 @@
-const { spawn } = require('node:child_process')
 const { EventEmitter } = require('node:events')
 
+const VK_F8 = 0x77
+const VK_INSERT = 0x2d
+const VK_F9 = 0x78
+const VK_CONTROL = 0x11
+const VK_SHIFT = 0x10
+const VK_H = 0x48
+
+const POLL_INTERVAL_MS = 50
 const VALID_SHORTCUTS = new Set(['F8', 'Insert', 'F9', 'Ctrl+Shift+H'])
 
 /**
- * Low-level Windows hotkey watcher using Win32 user32.dll GetAsyncKeyState.
- * Unlike Electron's standard globalShortcut (RegisterHotKey), GetAsyncKeyState reads
- * hardware key state directly and works reliably even when League of Legends (DirectX / elevated)
- * is focused in the foreground, without injecting a WH_KEYBOARD_LL DLL hook.
+ * Lightweight in-process Windows hotkey poller using `koffi` -> `user32.dll` `GetAsyncKeyState`.
+ * Does NOT install any global hook (`WH_KEYBOARD_LL`) or Win32 `RegisterHotKey` (`globalShortcut`),
+ * allowing reliable detection of `F8` (0x77) and `Insert` (0x2D) even while League of Legends
+ * (with Riot Vanguard) is focused in the foreground.
  */
-class WindowsHotkeyHook extends EventEmitter {
+class WindowsHotkeyPoller extends EventEmitter {
   constructor() {
     super()
-    this.proc = null
-    this.shortcut = 'F8'
+    this.timer = null
     this.running = false
-    this.buffer = ''
+    this.shortcut = 'F8'
+    this.getAsyncKeyState = null
+    this.prevStates = {
+      F8: false,
+      Insert: false,
+      F9: false,
+      'Ctrl+Shift+H': false,
+    }
+  }
+
+  _initNative() {
+    if (this.getAsyncKeyState) return true
+    if (process.platform !== 'win32') return false
+    try {
+      const koffi = require('koffi')
+      const user32 = koffi.load('user32.dll')
+      this.getAsyncKeyState = user32.func('short __stdcall GetAsyncKeyState(int vKey)')
+      return true
+    } catch (err) {
+      console.error('[HextechDraft][Hotkey] Error cargando koffi/user32.dll:', err)
+      this.getAsyncKeyState = null
+      return false
+    }
+  }
+
+  _isVkDown(vKey) {
+    if (!this.getAsyncKeyState) return false
+    return (this.getAsyncKeyState(vKey) & 0x8000) !== 0
   }
 
   start(initialShortcut = 'F8') {
     this.shortcut = VALID_SHORTCUTS.has(initialShortcut) ? initialShortcut : 'F8'
     if (process.platform !== 'win32') return false
-    if (this.proc) {
-      this.setShortcut(this.shortcut)
-      return true
+    if (!this._initNative()) return false
+    if (this.timer) return true
+
+    // Capture initial key states so already-held keys don't falsely trigger on startup
+    this.prevStates = {
+      F8: this._isVkDown(VK_F8),
+      Insert: this._isVkDown(VK_INSERT),
+      F9: this._isVkDown(VK_F9),
+      'Ctrl+Shift+H':
+        this._isVkDown(VK_CONTROL) && this._isVkDown(VK_SHIFT) && this._isVkDown(VK_H),
     }
 
-    const psScript = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class HextechKeyPoll {
-  [DllImport("user32.dll")]
-  public static extern short GetAsyncKeyState(int vKey);
-}
-"@
-$mode = "${this.shortcut}"
-$wasDown = $false
-$readerTask = [Console]::In.ReadLineAsync()
-while ($true) {
-  if ($readerTask.IsCompleted) {
-    $line = $readerTask.Result
-    if ($null -eq $line -or $line -eq "QUIT") { break }
-    $trimmed = $line.Trim()
-    if ($trimmed.StartsWith("SET:")) {
-      $mode = $trimmed.Substring(4)
-      $wasDown = $false
-    }
-    $readerTask = [Console]::In.ReadLineAsync()
-  }
+    this.running = true
+    console.log(
+      `[HextechDraft][Hotkey] Polling GetAsyncKeyState (user32.dll via koffi) iniciado cada ${POLL_INTERVAL_MS}ms · Escuchando F8 (0x77), Insert (0x2D) y atajo activo (${this.shortcut}).`
+    )
 
-  $isDown = $false
-  if ($mode -eq "F8") {
-    $isDown = (([HextechKeyPoll]::GetAsyncKeyState(0x77) -band 0x8000) -ne 0)
-  } elseif ($mode -eq "Insert") {
-    $isDown = (([HextechKeyPoll]::GetAsyncKeyState(0x2D) -band 0x8000) -ne 0)
-  } elseif ($mode -eq "F9") {
-    $isDown = (([HextechKeyPoll]::GetAsyncKeyState(0x78) -band 0x8000) -ne 0)
-  } elseif ($mode -eq "Ctrl+Shift+H") {
-    $ctrl = (([HextechKeyPoll]::GetAsyncKeyState(0x11) -band 0x8000) -ne 0)
-    $shift = (([HextechKeyPoll]::GetAsyncKeyState(0x10) -band 0x8000) -ne 0)
-    $hKey = (([HextechKeyPoll]::GetAsyncKeyState(0x48) -band 0x8000) -ne 0)
-    $isDown = ($ctrl -and $shift -and $hKey)
-  }
+    this.timer = setInterval(() => {
+      if (!this.running || !this.getAsyncKeyState) return
 
-  if ($isDown -and -not $wasDown) {
-    [Console]::Out.WriteLine("PRESSED:" + $mode)
-    [Console]::Out.Flush()
-  }
-  $wasDown = $isDown
-  Start-Sleep -Milliseconds 35
-}
-`.trim()
+      // Always poll F8 (0x77) and Insert (0x2D) + any extra shortcut chosen in Settings
+      const checks = [
+        { name: 'F8', vkLabel: '0x77', down: this._isVkDown(VK_F8) },
+        { name: 'Insert', vkLabel: '0x2D', down: this._isVkDown(VK_INSERT) },
+      ]
 
-    try {
-      this.proc = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
-        {
-          windowsHide: true,
-          stdio: ['pipe', 'pipe', 'ignore'],
+      if (this.shortcut === 'F9') {
+        checks.push({ name: 'F9', vkLabel: '0x78', down: this._isVkDown(VK_F9) })
+      } else if (this.shortcut === 'Ctrl+Shift+H') {
+        checks.push({
+          name: 'Ctrl+Shift+H',
+          vkLabel: '0x11+0x10+0x48',
+          down:
+            this._isVkDown(VK_CONTROL) &&
+            this._isVkDown(VK_SHIFT) &&
+            this._isVkDown(VK_H),
+        })
+      }
+
+      for (const item of checks) {
+        const wasDown = Boolean(this.prevStates[item.name])
+        this.prevStates[item.name] = item.down
+        // Rising-edge detection: fire once per physical key press
+        if (item.down && !wasDown) {
+          console.log(
+            `[HextechDraft][Hotkey] Pulsación detectada (GetAsyncKeyState): ${item.name} (VK=${item.vkLabel})`
+          )
+          this.emit('pressed', item.name)
         }
-      )
+      }
+    }, POLL_INTERVAL_MS)
 
-      this.running = true
-
-      this.proc.stdout.on('data', (chunk) => {
-        this.buffer += chunk.toString('utf8')
-        const lines = this.buffer.split(/\r?\n/)
-        this.buffer = lines.pop() || ''
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (trimmed.startsWith('PRESSED:')) {
-            const pressedKey = trimmed.slice('PRESSED:'.length)
-            this.emit('pressed', pressedKey)
-          }
-        }
-      })
-
-      this.proc.on('exit', () => {
-        this.proc = null
-        this.running = false
-      })
-
-      this.proc.on('error', () => {
-        this.proc = null
-        this.running = false
-      })
-
-      return true
-    } catch {
-      this.proc = null
-      this.running = false
-      return false
+    if (typeof this.timer.unref === 'function') {
+      this.timer.unref()
     }
+
+    return true
   }
 
   setShortcut(nextShortcut) {
     const safe = VALID_SHORTCUTS.has(nextShortcut) ? nextShortcut : 'F8'
     this.shortcut = safe
-    if (this.proc && this.proc.stdin && !this.proc.stdin.destroyed) {
-      try {
-        this.proc.stdin.write(`SET:${safe}\n`)
-      } catch {
-        // Ignore pipe error
-      }
-    }
+    this.prevStates[safe] = false
+    console.log(
+      `[HextechDraft][Hotkey] Atajo principal actualizado a ${safe} (F8 e Insert siguen activos por polling).`
+    )
   }
 
   stop() {
     this.running = false
-    if (this.proc) {
-      try {
-        if (this.proc.stdin && !this.proc.stdin.destroyed) {
-          this.proc.stdin.write('QUIT\n')
-          this.proc.stdin.end()
-        }
-      } catch {
-        // Ignore
-      }
-      try {
-        this.proc.kill()
-      } catch {
-        // Ignore
-      }
-      this.proc = null
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
     }
   }
 }
 
 module.exports = {
-  WindowsHotkeyHook,
+  WindowsHotkeyPoller,
+  WindowsHotkeyHook: WindowsHotkeyPoller,
+  VK_F8,
+  VK_INSERT,
+  POLL_INTERVAL_MS,
 }

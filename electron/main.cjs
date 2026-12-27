@@ -1,32 +1,26 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const path = require('node:path')
 const { LcuWatcher } = require('./lcu.cjs')
 const { LiveClientWatcher } = require('./liveClient.cjs')
 const { MetaService } = require('./metaService.cjs')
-const { WindowsHotkeyHook } = require('./hotkeyHook.cjs')
+const { WindowsHotkeyPoller } = require('./hotkeyHook.cjs')
 const { scoutLiveLobby } = require('./riotApi.cjs')
 
 const DEFAULT_OVERLAY_SHORTCUT = 'F8'
-const SHORTCUT_TO_ACCELERATOR = {
-  F8: 'F8',
-  Insert: 'Insert',
-  F9: 'F9',
-  'Ctrl+Shift+H': 'CommandOrControl+Shift+H',
-}
+const VALID_OVERLAY_SHORTCUTS = new Set(['F8', 'Insert', 'F9', 'Ctrl+Shift+H'])
 
 let mainWindow = null
 let overlayWindow = null
 let lcuWatcher = null
 let liveClientWatcher = null
 let metaService = null
-let hotkeyHook = null
+let hotkeyPoller = null
 let lastHotkeyToggleAt = 0
 let savedNormalBounds = { width: 1440, height: 920 }
 let latestOverlayData = null
 let overlayVisible = false
 let activeOverlayShortcut = DEFAULT_OVERLAY_SHORTCUT
-let activeAccelerator = SHORTCUT_TO_ACCELERATOR[DEFAULT_OVERLAY_SHORTCUT]
 let shortcutRegistered = false
 let updaterState = {
   status: 'idle',
@@ -288,72 +282,54 @@ function toggleOverlayWindow(forceVisible) {
     if (latestOverlayData) {
       win.webContents.send('overlay:data', latestOverlayData)
     }
-    // showInactive() displays overlay without stealing game focus!
+    // showInactive() displays overlay on top of League of Legends without stealing focus
     win.showInactive()
     win.moveTop()
     overlayVisible = true
+    console.log('[HextechDraft][Overlay] Overlay ACTIVADO (setAlwaysOnTop screen-saver,1 + showInactive)')
   } else {
     win.hide()
     overlayVisible = false
+    console.log('[HextechDraft][Overlay] Overlay OCULTADO')
   }
 
   notifyOverlayState()
   return getOverlayStatePayload()
 }
 
-function handleOverlayHotkeyTrigger() {
+function handleOverlayHotkeyTrigger(pressedKey = activeOverlayShortcut) {
   const now = Date.now()
-  // Debounce so if both globalShortcut and Win32 GetAsyncKeyState fire together, it toggles once
-  if (now - lastHotkeyToggleAt < 300) return
+  if (now - lastHotkeyToggleAt < 200) return
   lastHotkeyToggleAt = now
+  console.log(
+    `[HextechDraft][Overlay] Toggle disparado por tecla ${pressedKey} -> estado siguiente: ${!overlayVisible ? 'VISIBLE' : 'OCULTO'}`
+  )
   toggleOverlayWindow()
 }
 
 function registerOverlayShortcut(shortcutLabel = DEFAULT_OVERLAY_SHORTCUT) {
-  const safeLabel = Object.prototype.hasOwnProperty.call(
-    SHORTCUT_TO_ACCELERATOR,
-    shortcutLabel
-  )
+  const safeLabel = VALID_OVERLAY_SHORTCUTS.has(shortcutLabel)
     ? shortcutLabel
     : DEFAULT_OVERLAY_SHORTCUT
-  const nextAccelerator = SHORTCUT_TO_ACCELERATOR[safeLabel]
-
-  try {
-    if (activeAccelerator && globalShortcut.isRegistered(activeAccelerator)) {
-      globalShortcut.unregister(activeAccelerator)
-    }
-  } catch {
-    // Ignore unregister errors
-  }
 
   activeOverlayShortcut = safeLabel
-  activeAccelerator = nextAccelerator
 
-  let standardRegistered = false
-  try {
-    standardRegistered = globalShortcut.register(nextAccelerator, () => {
-      handleOverlayHotkeyTrigger()
-    })
-  } catch {
-    standardRegistered = false
+  if (hotkeyPoller) {
+    hotkeyPoller.setShortcut(safeLabel)
   }
 
-  if (hotkeyHook) {
-    hotkeyHook.setShortcut(safeLabel)
-  }
-
-  shortcutRegistered = Boolean(standardRegistered || (hotkeyHook && hotkeyHook.running))
+  shortcutRegistered = Boolean(hotkeyPoller && hotkeyPoller.running)
   notifyOverlayState()
   return getOverlayStatePayload()
 }
 
 function setupOverlayShortcut() {
   if (process.platform === 'win32') {
-    hotkeyHook = new WindowsHotkeyHook()
-    hotkeyHook.on('pressed', () => {
-      handleOverlayHotkeyTrigger()
+    hotkeyPoller = new WindowsHotkeyPoller()
+    hotkeyPoller.on('pressed', (pressedKey) => {
+      handleOverlayHotkeyTrigger(pressedKey)
     })
-    hotkeyHook.start(DEFAULT_OVERLAY_SHORTCUT)
+    hotkeyPoller.start(DEFAULT_OVERLAY_SHORTCUT)
   }
   registerOverlayShortcut(DEFAULT_OVERLAY_SHORTCUT)
 }
@@ -553,14 +529,13 @@ app.whenReady().then(() => {
 })
 
 app.on('will-quit', () => {
-  globalShortcut.unregisterAll()
-  if (hotkeyHook) hotkeyHook.stop()
+  if (hotkeyPoller) hotkeyPoller.stop()
   if (lcuWatcher) lcuWatcher.stop()
   if (liveClientWatcher) liveClientWatcher.stop()
 })
 
 app.on('window-all-closed', () => {
-  if (hotkeyHook) hotkeyHook.stop()
+  if (hotkeyPoller) hotkeyPoller.stop()
   if (lcuWatcher) lcuWatcher.stop()
   if (liveClientWatcher) liveClientWatcher.stop()
   if (process.platform !== 'darwin') {
