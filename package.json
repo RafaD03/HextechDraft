@@ -1,7 +1,7 @@
 {
   "name": "hextech-draft",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Asistente de escritorio para League of Legends: Draft, Counters, Runas, Builds en tiempo real, Scouting LCU y Overlay In-Game.",
   "author": "Rafa",
   "license": "MIT",
