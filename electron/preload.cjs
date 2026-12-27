@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('hextechElectron', {
   isDesktop: true,
   getLcuStatus: () => ipcRenderer.invoke('lcu:get-status'),
   refreshLcu: () => ipcRenderer.invoke('lcu:refresh'),
+  setAutoAccept: (enabled) => ipcRenderer.invoke('lcu:set-auto-accept', enabled),
   importRunes: (payload) => ipcRenderer.invoke('lcu:import-runes', payload),
   importItemSet: (payload) => ipcRenderer.invoke('lcu:import-item-set', payload),
   scoutLcuLobby: () => ipcRenderer.invoke('lcu:scout-lobby'),
@@ -14,6 +15,7 @@ contextBridge.exposeInMainWorld('hextechElectron', {
   getOverlayState: () => ipcRenderer.invoke('overlay:get-state'),
   toggleOverlay: (forceVisible) => ipcRenderer.invoke('overlay:toggle', forceVisible),
   setOverlayShortcut: (shortcut) => ipcRenderer.invoke('overlay:set-shortcut', shortcut),
+  setOverlayScale: (scale) => ipcRenderer.invoke('overlay:set-scale', scale),
   syncOverlayData: (data) => ipcRenderer.send('overlay:sync-data', data),
   getOverlayData: () => ipcRenderer.invoke('overlay:get-data'),
   getLiveGameData: () => ipcRenderer.invoke('live-game:get-data'),
@@ -51,5 +53,10 @@ contextBridge.exposeInMainWorld('hextechElectron', {
     const handler = (_event, session) => callback(session)
     ipcRenderer.on('lcu:champ-select', handler)
     return () => ipcRenderer.removeListener('lcu:champ-select', handler)
+  },
+  onMatchAccepted: (callback) => {
+    const handler = (_event, info) => callback(info)
+    ipcRenderer.on('lcu:match-accepted', handler)
+    return () => ipcRenderer.removeListener('lcu:match-accepted', handler)
   },
 })

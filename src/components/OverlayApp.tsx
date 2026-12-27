@@ -46,16 +46,16 @@ export function OverlayApp() {
 
   if (!data) {
     return (
-      <div className="p-2">
-        <div className="w-[374px] rounded-2xl border border-[#c8aa6e]/40 bg-[#090e1a]/88 px-4 py-3 text-xs text-slate-300 backdrop-blur-md">
-          Sincronizando datos con HextechDraft... ({shortcut} para ocultar)
+      <div className="p-1.5">
+        <div className="w-[316px] rounded-xl border border-[#c8aa6e]/40 bg-[#090e1a]/90 px-3 py-2 text-[11px] text-slate-300 backdrop-blur-md">
+          Sincronizando con HextechDraft... ({shortcut} para ocultar)
         </div>
       </div>
     )
   }
 
   return (
-    <div className="p-2">
+    <div className="p-1.5">
       <OverlayHud data={data} shortcut={shortcut} />
     </div>
   )

@@ -5,6 +5,16 @@ const SETTINGS_STORAGE_KEY = 'hextechdraft_riot_settings_v1'
 const ONBOARDING_STORAGE_KEY = 'hextechdraft_onboarding_seen_v1'
 const VALID_SHORTCUTS: OverlayShortcut[] = ['F8', 'Insert', 'F9', 'Ctrl+Shift+H']
 
+export const MIN_OVERLAY_SCALE = 70
+export const MAX_OVERLAY_SCALE = 115
+export const DEFAULT_OVERLAY_SCALE = 90
+
+export function clampOverlayScale(value: unknown): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return DEFAULT_OVERLAY_SCALE
+  return Math.max(MIN_OVERLAY_SCALE, Math.min(MAX_OVERLAY_SCALE, Math.round(num)))
+}
+
 export function hasSeenOnboarding(): boolean {
   try {
     return localStorage.getItem(ONBOARDING_STORAGE_KEY) === '1'
@@ -33,6 +43,9 @@ export const DEFAULT_SETTINGS: RiotApiSettings = {
   apiKey: '',
   region: 'EUW1',
   overlayShortcut: 'F8',
+  overlayScale: DEFAULT_OVERLAY_SCALE,
+  autoAcceptMatch: true,
+  autoImportBuild: true,
 }
 
 export function loadChampionPool(): ChampionPool {
@@ -89,6 +102,11 @@ export function loadRiotSettings(): RiotApiSettings {
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
       region: parsed.region || 'EUW1',
       overlayShortcut: shortcut,
+      overlayScale: clampOverlayScale(parsed.overlayScale),
+      autoAcceptMatch:
+        typeof parsed.autoAcceptMatch === 'boolean' ? parsed.autoAcceptMatch : true,
+      autoImportBuild:
+        typeof parsed.autoImportBuild === 'boolean' ? parsed.autoImportBuild : true,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

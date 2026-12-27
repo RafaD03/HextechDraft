@@ -313,6 +313,8 @@ export interface LcuChampSelectSession {
   inChampSelect: boolean
   inGame?: boolean
   phase?: string
+  timerPhase?: string
+  allLockedIn?: boolean
   assignedPosition: Role | null
   localChampionId: number | null
   allies: LcuChampSelectPlayer[]
@@ -362,6 +364,9 @@ export interface RiotApiSettings {
   apiKey: string
   region: RiotRegion
   overlayShortcut: OverlayShortcut
+  overlayScale: number
+  autoAcceptMatch: boolean
+  autoImportBuild: boolean
 }
 
 export type ScoutBadgeType = 'otp' | 'winstreak' | 'tilted' | 'autofill' | 'high_wr'
@@ -397,12 +402,14 @@ export interface OverlayState {
   visible: boolean
   shortcutRegistered: boolean
   shortcut: OverlayShortcut
+  scale: number
 }
 
 export interface OverlayDataSnapshot {
   patchVersion: string
   lcuConnected: boolean
   shortcut?: OverlayShortcut
+  scale?: number
   userRole: Role
   myChampion: {
     name: string
@@ -414,24 +421,16 @@ export interface OverlayDataSnapshot {
     iconUrl: string
   } | null
   strategy: LaneStrategy | null
-  fallbackSkillGuide: SkillGuide
+  firstThreeLevels: ['Q' | 'W' | 'E', 'Q' | 'W' | 'E', 'Q' | 'W' | 'E']
   build: SituationalBuild
   liveGame?: {
     isSimulated: boolean
     currentGold: number
     level: number
     gameTime: number
+    ownedItemIds: string[]
     advice: LiveBuildAdvice
   } | null
-  enemyScouts: {
-    summonerName: string
-    championName: string | null
-    championIconUrl: string | null
-    role: Role
-    rank: string
-    winRate: number
-    badges: { type: ScoutBadgeType; label: string }[]
-  }[]
 }
 
 export interface MetaCounterEntry {
@@ -532,6 +531,7 @@ export interface HextechElectronApi {
   isDesktop: boolean
   getLcuStatus: () => Promise<LcuStatus>
   refreshLcu: () => Promise<LcuStatus>
+  setAutoAccept: (enabled: boolean) => Promise<boolean>
   importRunes: (payload: LcuImportRunePayload) => Promise<LcuImportResult>
   importItemSet: (payload: LcuImportItemSetPayload) => Promise<LcuImportResult>
   scoutLcuLobby: () => Promise<ScoutMatchResult>
@@ -552,6 +552,7 @@ export interface HextechElectronApi {
   getOverlayState: () => Promise<OverlayState>
   toggleOverlay: (forceVisible?: boolean) => Promise<OverlayState>
   setOverlayShortcut: (shortcut: OverlayShortcut) => Promise<OverlayState>
+  setOverlayScale: (scale: number) => Promise<OverlayState>
   syncOverlayData: (data: OverlayDataSnapshot) => void
   getOverlayData: () => Promise<OverlayDataSnapshot | null>
   getLiveGameData: () => Promise<LiveGameSnapshot | null>
@@ -570,6 +571,7 @@ export interface HextechElectronApi {
   onOverlayData: (callback: (data: OverlayDataSnapshot) => void) => () => void
   onLcuStatus: (callback: (status: LcuStatus) => void) => () => void
   onChampSelect: (callback: (session: LcuChampSelectSession) => void) => () => void
+  onMatchAccepted?: (callback: (info: { acceptedAt: number }) => void) => () => void
 }
 
 declare global {

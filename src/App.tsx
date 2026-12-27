@@ -19,6 +19,7 @@ import {
   TrendingUp,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BanSuggestionsBar } from './components/BanSuggestionsBar'
@@ -34,7 +35,6 @@ import { OverlayHud } from './components/OverlayHud'
 import { RecommendationsPanel } from './components/RecommendationsPanel'
 import { RunesPanel } from './components/RunesPanel'
 import { ScoutingView } from './components/ScoutingView'
-import { buildDemoScoutPlayers } from './utils/demoScouting'
 import { SettingsModal } from './components/SettingsModal'
 import { TeamCompPanel } from './components/TeamCompPanel'
 import { TierListView } from './components/TierListView'
@@ -63,7 +63,7 @@ import type {
   UpdaterState,
 } from './types/lol'
 import { analyzeTeamComps, getBanSuggestions } from './utils/draftAnalysis'
-import { buildSituationalItems } from './utils/itemBuilds'
+import { buildLcuItemSetPayload, buildSituationalItems } from './utils/itemBuilds'
 import {
   buildSimulatedLiveGame,
   computeLiveNextItemAdvice,
@@ -158,11 +158,15 @@ export function App() {
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding())
 
   // Overlay state (Electron real window OR Web floating HUD preview)
-  const [overlayState, setOverlayState] = useState<OverlayState>(() => ({
-    visible: false,
-    shortcutRegistered: true,
-    shortcut: loadRiotSettings().overlayShortcut,
-  }))
+  const [overlayState, setOverlayState] = useState<OverlayState>(() => {
+    const saved = loadRiotSettings()
+    return {
+      visible: false,
+      shortcutRegistered: true,
+      shortcut: saved.overlayShortcut,
+      scale: saved.overlayScale,
+    }
+  })
 
   // Automatic LCU Scouting state
   const [liveScoutPlayers, setLiveScoutPlayers] = useState<ScoutPlayerReport[] | null>(null)
@@ -206,6 +210,7 @@ export function App() {
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const lastSyncedLocalChampRef = useRef<number | null>(null)
+  const lastAutoImportedBuildKeyRef = useRef<string>('')
   const wasInMatchRef = useRef(false)
   const lastScoutTriggerKeyRef = useRef<string>('')
 
@@ -265,11 +270,11 @@ export function App() {
       })
       .catch(() => {})
 
-    // Sync persisted Overlay shortcut to Electron immediately on startup
-    const savedShortcut = loadRiotSettings().overlayShortcut
+    // Sync persisted Overlay shortcut & scale to Electron immediately on startup
+    const savedSettings = loadRiotSettings()
     if (api.setOverlayShortcut) {
       api
-        .setOverlayShortcut(savedShortcut)
+        .setOverlayShortcut(savedSettings.overlayShortcut)
         .then((st) => {
           if (active && st) setOverlayState(st)
         })
@@ -281,6 +286,19 @@ export function App() {
           if (active && st) setOverlayState(st)
         })
         .catch(() => {})
+    }
+
+    if (api.setOverlayScale) {
+      api
+        .setOverlayScale(savedSettings.overlayScale)
+        .then((st) => {
+          if (active && st) setOverlayState(st)
+        })
+        .catch(() => {})
+    }
+
+    if (api.setAutoAccept) {
+      api.setAutoAccept(savedSettings.autoAcceptMatch).catch(() => {})
     }
 
     api
@@ -299,6 +317,9 @@ export function App() {
 
     const unsubStatus = api.onLcuStatus((status) => setLcuStatus(status))
     const unsubChampSelect = api.onChampSelect((session) => setLcuSession(session))
+    const unsubMatchAccepted = api.onMatchAccepted?.(() => {
+      showToast('¡Partida encontrada y aceptada automáticamente!', 'success')
+    })
     const unsubOverlay = api.onOverlayState?.((st) => setOverlayState(st))
     const unsubLiveGame = api.onLiveGameUpdate?.((snap) => setLiveGameData(snap ?? null))
     const unsubUpdater = api.onUpdaterStatus?.((st) => {
@@ -312,11 +333,12 @@ export function App() {
       active = false
       unsubStatus()
       unsubChampSelect()
+      if (unsubMatchAccepted) unsubMatchAccepted()
       if (unsubOverlay) unsubOverlay()
       if (unsubLiveGame) unsubLiveGame()
       if (unsubUpdater) unsubUpdater()
     }
-  }, [])
+  }, [showToast])
 
   // Web-mode keyboard shortcut listener matching the currently selected overlay shortcut
   useEffect(() => {
@@ -673,19 +695,55 @@ export function App() {
     showToast(`Champion Pool de ${ROLE_LABELS[role]} vaciado.`, 'info')
   }
 
+  const handlePreviewOverlayScale = useCallback((scale: number) => {
+    setOverlayState((prev) => ({ ...prev, scale }))
+    window.hextechElectron?.setOverlayScale?.(scale).catch(() => {})
+  }, [])
+
+  const handleToggleAutoAccept = async () => {
+    const nextEnabled = !riotSettings.autoAcceptMatch
+    const nextSettings: RiotApiSettings = {
+      ...riotSettings,
+      autoAcceptMatch: nextEnabled,
+    }
+    setRiotSettings(nextSettings)
+    saveRiotSettings(nextSettings)
+    await window.hextechElectron?.setAutoAccept?.(nextEnabled).catch(() => {})
+    showToast(
+      nextEnabled
+        ? 'Auto-aceptar partida ACTIVADO (aceptará automáticamente al encontrar cola).'
+        : 'Auto-aceptar partida desactivado.',
+      nextEnabled ? 'success' : 'info'
+    )
+  }
+
   const handleSaveSettings = async (next: RiotApiSettings) => {
     setRiotSettings(next)
     saveRiotSettings(next)
 
     const api = window.hextechElectron
+    if (api?.setAutoAccept) {
+      api.setAutoAccept(next.autoAcceptMatch).catch(() => {})
+    }
+    if (api?.setOverlayScale) {
+      try {
+        const scaledOverlay = await api.setOverlayScale(next.overlayScale)
+        setOverlayState(scaledOverlay)
+      } catch {
+        // Ignore scale IPC error
+      }
+    } else {
+      setOverlayState((prev) => ({ ...prev, scale: next.overlayScale }))
+    }
+
     if (api?.setOverlayShortcut) {
       try {
         const updatedOverlay = await api.setOverlayShortcut(next.overlayShortcut)
         setOverlayState(updatedOverlay)
         showToast(
           updatedOverlay.shortcutRegistered
-            ? `Ajustes guardados · Atajo global del Overlay actualizado a ${updatedOverlay.shortcut}.`
-            : `Ajustes guardados, pero el sistema no permitió registrar ${next.overlayShortcut} (prueba otra tecla).`,
+            ? `Ajustes guardados · Overlay ${updatedOverlay.shortcut} (${next.overlayScale}%).`
+            : `Ajustes guardados (${next.overlayScale}%), pero el sistema no permitió registrar ${next.overlayShortcut}.`,
           updatedOverlay.shortcutRegistered ? 'success' : 'error'
         )
         return
@@ -693,11 +751,15 @@ export function App() {
         // Fallback toast below
       }
     } else {
-      setOverlayState((prev) => ({ ...prev, shortcut: next.overlayShortcut }))
+      setOverlayState((prev) => ({
+        ...prev,
+        shortcut: next.overlayShortcut,
+        scale: next.overlayScale,
+      }))
     }
 
     showToast(
-      `Ajustes guardados · Atajo del Overlay: ${next.overlayShortcut} (${next.region}).`,
+      `Ajustes guardados · Overlay: ${next.overlayShortcut} · ${next.overlayScale}% (${next.region}).`,
       'success'
     )
   }
@@ -904,11 +966,6 @@ export function App() {
     [activeChampion, laneOpponent, activeChampionMeta]
   )
 
-  const fallbackSkillGuide = useMemo(
-    () => buildSkillGuide(activeChampion, laneOpponent, activeChampionMeta),
-    [activeChampion, laneOpponent, activeChampionMeta]
-  )
-
   const activeBuild = useMemo(
     () => buildSituationalItems(activeChampion, enemyDraft, assets, activeChampionMeta),
     [activeChampion, enemyDraft, assets, activeChampionMeta]
@@ -959,34 +1016,21 @@ export function App() {
     [fullAllyDraft, enemyDraft, assets.championsById]
   )
 
-  // Build Overlay Data Snapshot & sync continuously to Electron Overlay Window
-  const overlaySnapshot: OverlayDataSnapshot = useMemo(() => {
-    const scoutPool =
-      liveScoutPlayers && liveScoutPlayers.length > 0
-        ? liveScoutPlayers
-        : IS_DEV
-          ? buildDemoScoutPlayers(fullAllyDraft, enemyDraft)
-          : []
+  const firstThreeLevels = useMemo(
+    () =>
+      laneStrategy?.skillGuide.firstThreeLevels ??
+      buildSkillGuide(activeChampion, laneOpponent, activeChampionMeta)
+        .firstThreeLevels,
+    [laneStrategy, activeChampion, laneOpponent, activeChampionMeta]
+  )
 
-    const enemyScouts = scoutPool
-      .filter((p) => p.side === 'enemy')
-      .map((p) => {
-        const cObj = p.championId ? assets.championsById[p.championId] : null
-        return {
-          summonerName: p.summonerName,
-          championName: cObj?.name ?? null,
-          championIconUrl: cObj?.iconUrl ?? null,
-          role: p.role,
-          rank: p.rank,
-          winRate: p.winRate,
-          badges: p.badges,
-        }
-      })
-
-    return {
+  // Build Overlay Data Snapshot (focused 2-block HUD + live owned items filter)
+  const overlaySnapshot: OverlayDataSnapshot = useMemo(
+    () => ({
       patchVersion: assets.version,
       lcuConnected: lcuStatus.connected,
       shortcut: overlayState.shortcut,
+      scale: overlayState.scale,
       userRole,
       myChampion: {
         name: activeChampion.name,
@@ -1000,7 +1044,7 @@ export function App() {
           }
         : null,
       strategy: laneStrategy,
-      fallbackSkillGuide,
+      firstThreeLevels,
       build: activeBuild,
       liveGame:
         effectiveLiveGame && liveBuildAdvice
@@ -1009,32 +1053,88 @@ export function App() {
               currentGold: effectiveLiveGame.me.currentGold,
               level: effectiveLiveGame.me.level,
               gameTime: effectiveLiveGame.gameTime,
+              ownedItemIds: effectiveLiveGame.me.items.map((i) => String(i.id)),
               advice: liveBuildAdvice,
             }
           : null,
-      enemyScouts,
-    }
-  }, [
-    assets.version,
-    assets.championsById,
-    lcuStatus.connected,
-    overlayState.shortcut,
-    userRole,
-    activeChampion,
-    laneOpponent,
-    laneStrategy,
-    fallbackSkillGuide,
-    activeBuild,
-    effectiveLiveGame,
-    liveBuildAdvice,
-    liveScoutPlayers,
-    fullAllyDraft,
-    enemyDraft,
-  ])
+    }),
+    [
+      assets.version,
+      lcuStatus.connected,
+      overlayState.shortcut,
+      overlayState.scale,
+      userRole,
+      activeChampion,
+      laneOpponent,
+      laneStrategy,
+      firstThreeLevels,
+      activeBuild,
+      effectiveLiveGame,
+      liveBuildAdvice,
+    ]
+  )
 
   useEffect(() => {
     window.hextechElectron?.syncOverlayData?.(overlaySnapshot)
   }, [overlaySnapshot])
+
+  // Auto-import recommended Item Set to LoL client as soon as everyone locks in their champion
+  useEffect(() => {
+    const api = window.hextechElectron
+    const inActiveMatch = Boolean(lcuSession?.inChampSelect || lcuSession?.inGame)
+    if (!inActiveMatch) {
+      lastAutoImportedBuildKeyRef.current = ''
+      return
+    }
+
+    if (
+      !isDesktop ||
+      !api?.importItemSet ||
+      !lcuStatus.connected ||
+      !riotSettings.autoImportBuild ||
+      !lcuSession?.allLockedIn ||
+      !lcuSession.localChampionId ||
+      !activeChampion ||
+      lcuSession.localChampionId !== activeChampion.numericKey
+    ) {
+      return
+    }
+
+    const enemySignature = Object.values(enemyDraft).filter(Boolean).sort().join(',')
+    const metaTag = activeChampionMeta ? 'meta' : 'base'
+    const importKey = `${activeChampion.id}:${userRole}:${enemySignature}:${metaTag}`
+    if (lastAutoImportedBuildKeyRef.current === importKey) return
+
+    const timer = setTimeout(() => {
+      if (lastAutoImportedBuildKeyRef.current === importKey) return
+      lastAutoImportedBuildKeyRef.current = importKey
+      const payload = buildLcuItemSetPayload(activeChampion, activeBuild)
+      api
+        .importItemSet(payload)
+        .then((res) => {
+          if (res.ok) {
+            showToast(
+              `¡Todos los campeones fijados! Build recomendada de ${activeChampion.name} importada automáticamente a LoL.`,
+              'success'
+            )
+          }
+        })
+        .catch(() => {})
+    }, 650)
+
+    return () => clearTimeout(timer)
+  }, [
+    isDesktop,
+    lcuStatus.connected,
+    lcuSession,
+    riotSettings.autoImportBuild,
+    activeChampion,
+    activeBuild,
+    activeChampionMeta,
+    enemyDraft,
+    userRole,
+    showToast,
+  ])
 
   const totalPoolCount = Object.values(championPool).reduce(
     (acc, list) => acc + list.length,
@@ -1121,6 +1221,30 @@ export function App() {
 
           {/* Right Controls & Status Cluster */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* Quick Auto-Accept Match Toggle Pill */}
+            <button
+              onClick={handleToggleAutoAccept}
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                riotSettings.autoAcceptMatch
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
+                  : 'border-slate-700/80 bg-[#0f1729] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+              }`}
+              title={
+                riotSettings.autoAcceptMatch
+                  ? 'Auto-aceptar partida ACTIVADO. Clic para desactivar.'
+                  : 'Auto-aceptar partida desactivado. Clic para activar.'
+              }
+            >
+              <Zap
+                className={`h-3.5 w-3.5 ${
+                  riotSettings.autoAcceptMatch
+                    ? 'fill-emerald-400 text-emerald-300'
+                    : 'text-slate-500'
+                }`}
+              />
+              <span>{compactMode ? 'Auto' : 'Auto-Aceptar'}</span>
+            </button>
+
             {/* In-Game Overlay (Alt+M) Preview / Toggle Button */}
             <button
               onClick={handleToggleOverlay}
@@ -1649,7 +1773,10 @@ export function App() {
 
       {/* Web-mode Floating Overlay HUD Preview (in Electron, this renders in its own transparent click-through BrowserWindow!) */}
       {!isDesktop && overlayState.visible && (
-        <div className="fixed top-18 right-5 z-40">
+        <div
+          className="fixed top-28 right-5 z-40 origin-top-right"
+          style={{ transform: `scale(${overlayState.scale / 100})` }}
+        >
           <div className="relative">
             <button
               onClick={() =>
@@ -1732,13 +1859,14 @@ export function App() {
       {/* Settings Modal */}
       {settingsModalOpen && (
         <SettingsModal
-          key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}`}
+          key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}-${riotSettings.overlayScale}-${riotSettings.autoAcceptMatch}-${riotSettings.autoImportBuild}`}
           isOpen
           settings={riotSettings}
           updaterState={updaterState}
           isDesktop={isDesktop}
           onCheckUpdates={handleCheckForUpdates}
           onInstallUpdate={handleInstallUpdate}
+          onPreviewOverlayScale={handlePreviewOverlayScale}
           onSave={handleSaveSettings}
           onClose={() => setSettingsModalOpen(false)}
         />

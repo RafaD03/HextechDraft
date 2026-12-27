@@ -293,10 +293,23 @@ function parseChampSelectSession(session) {
     ? session.theirTeam.map((m) => mapMember(m, false))
     : []
 
+  const timerPhase = String(session.timer?.phase || '').toUpperCase()
+  const totalPlayers = allies.length + enemies.length
+  const allPlayersLocked =
+    totalPlayers > 0 &&
+    allies.every((p) => p.championId > 0 && p.locked) &&
+    (enemies.length === 0 || enemies.every((p) => p.championId > 0 && p.locked))
+  const allLockedIn =
+    Boolean(localChampionId) &&
+    (timerPhase === 'FINALIZATION' ||
+      (allPlayersLocked && enemies.length >= allies.length))
+
   return {
     inChampSelect: true,
     inGame: false,
     phase: 'ChampSelect',
+    timerPhase,
+    allLockedIn,
     assignedPosition,
     localChampionId: localChampionId || null,
     allies,
@@ -368,6 +381,8 @@ function parseGameflowSession(gameflow, localSummoner) {
     inChampSelect: false,
     inGame: true,
     phase,
+    timerPhase: 'FINALIZATION',
+    allLockedIn: true,
     assignedPosition: localObj?.role || null,
     localChampionId: localObj?.championId || null,
     allies,
@@ -414,9 +429,19 @@ class LcuWatcher extends EventEmitter {
     }
     this.lastStatusJson = ''
     this.lastChampSelectJson = ''
+    this.autoAcceptEnabled = true
+    this.lastAutoAcceptAt = 0
     this.timer = null
     this.stopped = false
     this.busy = false
+  }
+
+  setAutoAccept(enabled) {
+    this.autoAcceptEnabled = Boolean(enabled)
+    console.log(
+      `[HextechDraft][LCU] Auto-aceptar partida: ${this.autoAcceptEnabled ? 'ACTIVADO' : 'DESACTIVADO'}`
+    )
+    return this.autoAcceptEnabled
   }
 
   start() {
@@ -451,6 +476,8 @@ class LcuWatcher extends EventEmitter {
       inChampSelect: snapshot.inChampSelect,
       inGame: Boolean(snapshot.inGame),
       phase: snapshot.phase || 'None',
+      timerPhase: snapshot.timerPhase || undefined,
+      allLockedIn: Boolean(snapshot.allLockedIn),
       assignedPosition: snapshot.assignedPosition,
       localChampionId: snapshot.localChampionId,
       allies: snapshot.allies || [],
@@ -477,7 +504,11 @@ class LcuWatcher extends EventEmitter {
       this.busy = false
     }
 
-    const delay = this.status.connected ? 1200 : 3000
+    const fastQueuePoll =
+      this.status.connected &&
+      this.autoAcceptEnabled &&
+      (this.status.phase === 'Matchmaking' || this.status.phase === 'ReadyCheck')
+    const delay = !this.status.connected ? 3000 : fastQueuePoll ? 650 : 1200
     this.scheduleNext(delay)
   }
 
@@ -544,6 +575,43 @@ class LcuWatcher extends EventEmitter {
         gfRes.status >= 200 && gfRes.status < 300 && gfRes.data?.phase
           ? String(gfRes.data.phase)
           : 'None'
+
+      // Auto-Accept Matchmaking ReadyCheck when enabled
+      if (this.autoAcceptEnabled && gfPhase === 'ReadyCheck') {
+        const now = Date.now()
+        if (now - this.lastAutoAcceptAt > 3000) {
+          try {
+            const rcRes = await lcuRequest(
+              this.creds,
+              'GET',
+              '/lol-matchmaking/v1/ready-check'
+            )
+            const rcState = rcRes.data?.state
+            const playerResponse = rcRes.data?.playerResponse
+            if (
+              rcRes.status >= 200 &&
+              rcRes.status < 300 &&
+              rcState === 'InProgress' &&
+              playerResponse === 'None'
+            ) {
+              this.lastAutoAcceptAt = now
+              const acceptRes = await lcuRequest(
+                this.creds,
+                'POST',
+                '/lol-matchmaking/v1/ready-check/accept'
+              )
+              if (acceptRes.status >= 200 && acceptRes.status < 300) {
+                console.log(
+                  '[HextechDraft][LCU] Partida aceptada automáticamente (ReadyCheck).'
+                )
+                this.emit('match-accepted', { acceptedAt: now })
+              }
+            }
+          } catch {
+            // Ignore transient ready-check errors
+          }
+        }
+      }
 
       // Priority 1: Active Champ Select
       if (csRes.status >= 200 && csRes.status < 300 && csRes.data) {

@@ -1,15 +1,19 @@
 import {
+  CheckCircle2,
   Eye,
   EyeOff,
   Globe,
   Keyboard,
   KeyRound,
   Loader2,
+  Maximize2,
+  PackageCheck,
   RefreshCw,
   Save,
   Settings,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { OVERLAY_SHORTCUT_OPTIONS, RIOT_REGIONS } from '../data/constants'
@@ -19,6 +23,13 @@ import type {
   RiotRegion,
   UpdaterState,
 } from '../types/lol'
+import { MAX_OVERLAY_SCALE, MIN_OVERLAY_SCALE } from '../utils/storage'
+
+const OVERLAY_SCALE_PRESETS = [
+  { id: 'compact', label: 'Compacto', scale: 80 },
+  { id: 'normal', label: 'Normal', scale: 95 },
+  { id: 'large', label: 'Grande', scale: 115 },
+] as const
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -27,6 +38,7 @@ interface SettingsModalProps {
   isDesktop: boolean
   onCheckUpdates: () => void
   onInstallUpdate: () => void
+  onPreviewOverlayScale?: (scale: number) => void
   onSave: (next: RiotApiSettings) => void
   onClose: () => void
 }
@@ -38,6 +50,7 @@ export function SettingsModal({
   isDesktop,
   onCheckUpdates,
   onInstallUpdate,
+  onPreviewOverlayScale,
   onSave,
   onClose,
 }: SettingsModalProps) {
@@ -46,18 +59,42 @@ export function SettingsModal({
   const [overlayShortcut, setOverlayShortcut] = useState<OverlayShortcut>(
     settings.overlayShortcut
   )
+  const [overlayScale, setOverlayScale] = useState<number>(settings.overlayScale)
+  const [autoAcceptMatch, setAutoAcceptMatch] = useState<boolean>(
+    settings.autoAcceptMatch
+  )
+  const [autoImportBuild, setAutoImportBuild] = useState<boolean>(
+    settings.autoImportBuild
+  )
   const [showKey, setShowKey] = useState(false)
+
+  const handleCancel = () => {
+    if (overlayScale !== settings.overlayScale) {
+      onPreviewOverlayScale?.(settings.overlayScale)
+    }
+    onClose()
+  }
 
   useEffect(() => {
     if (!isOpen) return
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        if (overlayScale !== settings.overlayScale) {
+          onPreviewOverlayScale?.(settings.overlayScale)
+        }
+        onClose()
+      }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, overlayScale, settings.overlayScale, onPreviewOverlayScale])
 
   if (!isOpen) return null
+
+  const handleScaleChange = (nextScale: number) => {
+    setOverlayScale(nextScale)
+    onPreviewOverlayScale?.(nextScale)
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -65,6 +102,9 @@ export function SettingsModal({
       apiKey: apiKey.trim(),
       region,
       overlayShortcut,
+      overlayScale,
+      autoAcceptMatch,
+      autoImportBuild,
     })
     onClose()
   }
@@ -72,10 +112,10 @@ export function SettingsModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={handleCancel}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#c8aa6e]/40 bg-[#0f1626] shadow-2xl shadow-black/80"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#c8aa6e]/40 bg-[#0f1626] shadow-2xl shadow-black/80"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -89,12 +129,12 @@ export function SettingsModal({
                 Ajustes · Overlay & Riot API
               </h3>
               <p className="text-xs text-slate-400">
-                Personaliza el atajo global del Overlay y tu configuración regional.
+                Personaliza el atajo y tamaño del Overlay y tu configuración regional.
               </p>
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleCancel}
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             aria-label="Cerrar ajustes"
           >
@@ -147,6 +187,137 @@ export function SettingsModal({
             <p className="mt-1.5 text-[11px] text-slate-400">
               Se aplica al instante en Electron sin reiniciar la aplicación y evita conflictos con los controles de League of Legends.
             </p>
+          </div>
+
+          {/* Overlay Size / Scale Control */}
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label
+                htmlFor="overlay-scale-slider"
+                className="flex items-center gap-1.5 text-xs font-bold text-slate-300"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-[#c8aa6e]" />
+                Tamaño del Overlay In-Game
+              </label>
+              <span className="tabular-nums rounded-md border border-[#c8aa6e]/40 bg-[#c8aa6e]/10 px-2 py-0.5 font-mono text-xs font-bold text-[#f0e6d2]">
+                {overlayScale}%
+              </span>
+            </div>
+
+            <div className="mb-2.5 grid grid-cols-3 gap-2">
+              {OVERLAY_SCALE_PRESETS.map((preset) => {
+                const active = overlayScale === preset.scale
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleScaleChange(preset.scale)}
+                    className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? 'border-[#c8aa6e] bg-[#c8aa6e]/15 text-[#f0e6d2]'
+                        : 'border-slate-800 bg-[#141d30] text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {preset.label}{' '}
+                    <span className="text-[10px] opacity-75">({preset.scale}%)</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <input
+              id="overlay-scale-slider"
+              type="range"
+              min={MIN_OVERLAY_SCALE}
+              max={MAX_OVERLAY_SCALE}
+              step={5}
+              value={overlayScale}
+              onChange={(e) => handleScaleChange(Number(e.target.value))}
+              className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-800 accent-[#0ac8b9]"
+            />
+            <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+              <span>{MIN_OVERLAY_SCALE}% (Mínimo)</span>
+              <span>90% (Por defecto)</span>
+              <span>{MAX_OVERLAY_SCALE}% (Grande)</span>
+            </div>
+          </div>
+
+          <div className="h-px bg-slate-800" />
+
+          {/* Client Automation Toggles (Auto-Accept + Auto-Import Build) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+              <Zap className="h-3.5 w-3.5 text-emerald-400" />
+              Automatización del cliente de LoL (LCU)
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAutoAcceptMatch((v) => !v)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                autoAcceptMatch
+                  ? 'border-emerald-500/50 bg-emerald-500/12 text-slate-100'
+                  : 'border-slate-800 bg-[#141d30] text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    autoAcceptMatch ? 'text-emerald-400' : 'text-slate-500'
+                  }`}
+                />
+                <div>
+                  <div className="text-xs font-bold">Auto-aceptar partida</div>
+                  <p className="text-[11px] text-slate-400">
+                    Acepta automáticamente cuando aparece el aviso de partida encontrada.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  autoAcceptMatch
+                    ? 'bg-emerald-400/20 text-emerald-300'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {autoAcceptMatch ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutoImportBuild((v) => !v)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                autoImportBuild
+                  ? 'border-[#0ac8b9]/50 bg-[#0ac8b9]/12 text-slate-100'
+                  : 'border-slate-800 bg-[#141d30] text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <PackageCheck
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    autoImportBuild ? 'text-[#0ac8b9]' : 'text-slate-500'
+                  }`}
+                />
+                <div>
+                  <div className="text-xs font-bold">
+                    Auto-importar build al fijar todos los campeones
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Envía automáticamente el Set de Objetos adaptado al cliente al cerrar el draft.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  autoImportBuild
+                    ? 'bg-[#0ac8b9]/20 text-[#7cece2]'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {autoImportBuild ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
 
           <div className="h-px bg-slate-800" />
@@ -266,7 +437,7 @@ export function SettingsModal({
           <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCancel}
               className="rounded-xl border border-slate-700 bg-[#141d30] px-4 py-2 text-xs font-semibold text-slate-300 transition hover:text-white"
             >
               Cancelar

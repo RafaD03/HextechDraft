@@ -9,6 +9,11 @@ const { scoutLiveLobby } = require('./riotApi.cjs')
 
 const DEFAULT_OVERLAY_SHORTCUT = 'F8'
 const VALID_OVERLAY_SHORTCUTS = new Set(['F8', 'Insert', 'F9', 'Ctrl+Shift+H'])
+const BASE_OVERLAY_WIDTH = 336
+const BASE_OVERLAY_HEIGHT = 480
+const MIN_OVERLAY_SCALE = 70
+const MAX_OVERLAY_SCALE = 115
+const DEFAULT_OVERLAY_SCALE = 90
 
 let mainWindow = null
 let overlayWindow = null
@@ -21,6 +26,7 @@ let savedNormalBounds = { width: 1440, height: 920 }
 let latestOverlayData = null
 let overlayVisible = false
 let activeOverlayShortcut = DEFAULT_OVERLAY_SHORTCUT
+let activeOverlayScale = DEFAULT_OVERLAY_SCALE
 let shortcutRegistered = false
 let updaterState = {
   status: 'idle',
@@ -148,11 +154,47 @@ function getDevUrl() {
   )
 }
 
+function clampOverlayScale(scale) {
+  const num = Number(scale)
+  if (!Number.isFinite(num)) return DEFAULT_OVERLAY_SCALE
+  return Math.max(MIN_OVERLAY_SCALE, Math.min(MAX_OVERLAY_SCALE, Math.round(num)))
+}
+
+function getOverlayBoundsForScale(scalePct) {
+  const factor = clampOverlayScale(scalePct) / 100
+  const primaryDisplay = screen.getPrimaryDisplay()
+  const { x, y, width, height } = primaryDisplay.workArea
+  const overlayWidth = Math.round(BASE_OVERLAY_WIDTH * factor)
+  const overlayHeight = Math.round(BASE_OVERLAY_HEIGHT * factor)
+  // Place comfortably below LoL's top-right scoreboard / KDA / FPS bar (~115px)
+  const targetY = y + 115
+  const clampedY = Math.min(targetY, Math.max(y + 16, y + height - overlayHeight - 16))
+  return {
+    x: Math.max(x + 12, x + width - overlayWidth - 16),
+    y: clampedY,
+    width: overlayWidth,
+    height: overlayHeight,
+    factor,
+  }
+}
+
+function applyOverlayScale(win, scalePct) {
+  const safeScale = clampOverlayScale(scalePct)
+  activeOverlayScale = safeScale
+  if (!win || win.isDestroyed()) return
+  const { x, y, width, height, factor } = getOverlayBoundsForScale(safeScale)
+  win.setBounds({ x, y, width, height }, false)
+  if (win.webContents && !win.webContents.isDestroyed()) {
+    win.webContents.setZoomFactor(factor)
+  }
+}
+
 function getOverlayStatePayload() {
   return {
     visible: overlayVisible,
     shortcutRegistered,
     shortcut: activeOverlayShortcut,
+    scale: activeOverlayScale,
   }
 }
 
@@ -210,16 +252,13 @@ function createMainWindow() {
 function createOverlayWindow() {
   if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow
 
-  const primaryDisplay = screen.getPrimaryDisplay()
-  const { x, y, width } = primaryDisplay.workArea
-  const overlayWidth = 390
-  const overlayHeight = 690
+  const { x, y, width, height, factor } = getOverlayBoundsForScale(activeOverlayScale)
 
   overlayWindow = new BrowserWindow({
-    width: overlayWidth,
-    height: overlayHeight,
-    x: Math.max(x + 16, x + width - overlayWidth - 20),
-    y: y + 20,
+    width,
+    height,
+    x,
+    y,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -239,9 +278,10 @@ function createOverlayWindow() {
   })
 
   // Keep overlay above borderless fullscreen League of Legends and fully click-through
-  overlayWindow.setAlwaysOnTop(true, 'screen-saver')
+  overlayWindow.setAlwaysOnTop(true, 'screen-saver', 1)
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   overlayWindow.setIgnoreMouseEvents(true, { forward: true })
+  overlayWindow.webContents.setZoomFactor(factor)
 
   const devUrl = getDevUrl()
   if (devUrl) {
@@ -254,8 +294,11 @@ function createOverlayWindow() {
   }
 
   overlayWindow.webContents.on('did-finish-load', () => {
-    if (latestOverlayData && overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('overlay:data', latestOverlayData)
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.setZoomFactor(activeOverlayScale / 100)
+      if (latestOverlayData) {
+        overlayWindow.webContents.send('overlay:data', latestOverlayData)
+      }
     }
   })
 
@@ -407,6 +450,13 @@ function setupWindowIpc() {
     registerOverlayShortcut(shortcut)
   )
 
+  ipcMain.handle('overlay:set-scale', (_event, scale) => {
+    const win = createOverlayWindow()
+    applyOverlayScale(win, scale)
+    notifyOverlayState()
+    return getOverlayStatePayload()
+  })
+
   ipcMain.on('overlay:sync-data', (_event, data) => {
     latestOverlayData = data
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -430,6 +480,17 @@ function setupLcuBridge() {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('lcu:champ-select', session)
     }
+  })
+
+  lcuWatcher.on('match-accepted', (info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('lcu:match-accepted', info)
+    }
+  })
+
+  ipcMain.handle('lcu:set-auto-accept', (_event, enabled) => {
+    if (!lcuWatcher) return false
+    return lcuWatcher.setAutoAccept(Boolean(enabled))
   })
 
   ipcMain.handle('lcu:get-status', () => {
