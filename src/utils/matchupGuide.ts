@@ -1,5 +1,7 @@
+import { STAT_SHARDS } from '../data/constants'
 import type {
   Champion,
+  ChampionLiveMeta,
   DDragonAssets,
   LaneStrategy,
   PhaseEdge,
@@ -27,21 +29,34 @@ function parseBasicSkillOrder(skillOrder: string): [BasicSkill, BasicSkill, Basi
 }
 
 /**
- * Generates an adapted 1-3 skill opening and R > max order tailored to the enemy laner
+ * Generates an adapted 1-3 skill opening and R > max order tailored to the enemy laner,
+ * prioritizing real live meta skill mastery data when available.
  */
 export function buildSkillGuide(
   myChampion: Champion,
-  laneOpponent: Champion | null
+  laneOpponent: Champion | null,
+  liveMeta?: ChampionLiveMeta | null
 ): SkillGuide {
-  const [first, second, third] = parseBasicSkillOrder(myChampion.runes.skillOrder)
+  const realSkill = liveMeta?.skillOrder
+  const [first, second, third] = realSkill
+    ? (realSkill.maxOrder.slice(1, 4) as [BasicSkill, BasicSkill, BasicSkill])
+    : parseBasicSkillOrder(myChampion.runes.skillOrder)
+
+  const defaultLevels = realSkill
+    ? realSkill.firstThreeLevels
+    : ([first, second, third] as [BasicSkill, BasicSkill, BasicSkill])
 
   // Default blind / general skill plan
   if (!laneOpponent) {
     return {
-      firstThreeLevels: [first, second, third],
+      firstThreeLevels: defaultLevels,
       maxOrder: ['R', first, second, third],
-      adaptationTag: 'Orden estándar',
-      reason: `Maximiza ${first} primero para asegurar tu daño principal y limpieza de oleadas, seguido de ${second} para enfriamientos en escaramuzas.`,
+      adaptationTag: realSkill
+        ? `Meta real (${realSkill.pickRate.toFixed(0)}% PR)`
+        : 'Orden estándar',
+      reason: realSkill
+        ? `Orden más efectivo del parche actual (${realSkill.pickRate.toFixed(1)}% de partidas): maximiza ${first} seguido de ${second} para tu mayor pico de poder.`
+        : `Maximiza ${first} primero para asegurar tu daño principal y limpieza de oleadas, seguido de ${second} para enfriamientos en escaramuzas.`,
     }
   }
 
@@ -74,18 +89,18 @@ export function buildSkillGuide(
   if (enemyIsPoke) {
     return {
       firstThreeLevels: [first, utilitySkill, otherSkill],
-      maxOrder: ['R', first, utilitySkill, otherSkill],
+      maxOrder: ['R', first, second, third],
       adaptationTag: `Anti-Poke vs ${laneOpponent.name}`,
-      reason: `Prioriza ${utilitySkill} pronto para mitigar el desgaste constante de ${laneOpponent.name} y castigar sus ventanas sin enfriamientos.`,
+      reason: `Desbloquea ${utilitySkill} al nivel 2 para mitigar el desgaste constante de ${laneOpponent.name}, manteniendo el maxeo principal R > ${first} > ${second} > ${third}.`,
     }
   }
 
   if (enemyIsTank) {
     return {
-      firstThreeLevels: [first, second, third],
+      firstThreeLevels: defaultLevels,
       maxOrder: ['R', first, second, third],
       adaptationTag: `Daño sostenido vs ${laneOpponent.name}`,
-      reason: `Frente a la alta resistencia de ${laneOpponent.name}, prioriza ${first} y ${second} para maximizar el DPS sostenido y la presión sobre la oleada.`,
+      reason: `Frente a la alta resistencia de ${laneOpponent.name}, mantén el maxeo ${first} → ${second} para maximizar el DPS sostenido y la presión sobre la oleada.`,
     }
   }
 
@@ -99,10 +114,12 @@ export function buildSkillGuide(
   }
 
   return {
-    firstThreeLevels: [first, second, third],
+    firstThreeLevels: defaultLevels,
     maxOrder: ['R', first, second, third],
-    adaptationTag: `Estándar vs ${laneOpponent.name}`,
-    reason: `Mantén el maxeo estándar (${first} → ${second}) para dominar los trades y llegar con el mejor pico de poder al juego medio.`,
+    adaptationTag: realSkill
+      ? `Meta real (${realSkill.pickRate.toFixed(0)}% PR)`
+      : `Estándar vs ${laneOpponent.name}`,
+    reason: `Mantén el maxeo óptimo del parche (${first} → ${second}) para dominar los trades y llegar con el mejor pico de poder al juego medio.`,
   }
 }
 
@@ -111,7 +128,8 @@ export function buildSkillGuide(
  */
 export function buildLaneStrategy(
   myChampion: Champion,
-  laneOpponent: Champion
+  laneOpponent: Champion,
+  liveMeta?: ChampionLiveMeta | null
 ): LaneStrategy {
   const iCounterEnemy = laneOpponent.counters.find(
     (c) => c.championId === myChampion.id
@@ -253,7 +271,7 @@ export function buildLaneStrategy(
     phases: { early, mid, late },
     tips: tips.slice(0, 3),
     recommendedRuneVariantId,
-    skillGuide: buildSkillGuide(myChampion, laneOpponent),
+    skillGuide: buildSkillGuide(myChampion, laneOpponent, liveMeta),
   }
 }
 
@@ -281,25 +299,61 @@ function hydrateRuneNames(page: RunePage, assets: DDragonAssets): RunePage {
 }
 
 /**
- * Produces 3 distinct, real LCU-compatible rune page variants for any champion:
- * 1. Standard / Primary build
- * 2. Anti-Tank / DPS / Extended Fights
- * 3. Defensive / Anti-Poke / Anti-Burst
+ * Produces 3 distinct, real LCU-compatible rune page variants for any champion,
+ * hydrating with real live OP.GG rune pages when available!
  */
 export function buildRuneVariants(
   champion: Champion,
-  assets: DDragonAssets
+  assets: DDragonAssets,
+  liveMeta?: ChampionLiveMeta | null
 ): [RunePageVariant, RunePageVariant, RunePageVariant] {
-  const base = champion.runes
-  const isMage = champion.riotTags.includes('Mage') || champion.damageType === 'AP'
+  const realRune0 = liveMeta?.runePages?.[0] ?? null
+  const realRune1 = liveMeta?.runePages?.[1] ?? null
+  const realSkillStr = liveMeta?.skillOrder?.shortOrder ?? champion.runes.skillOrder
+  const realSpells = liveMeta?.summonerSpellIds ?? champion.runes.summonerSpellIds
+
+  const metaToRunePage = (
+    opt: NonNullable<typeof realRune0>,
+    fallbackBase: RunePage,
+    note: string
+  ): RunePage => ({
+    ...fallbackBase,
+    primaryTree: opt.primaryTree,
+    keystoneId: opt.keystoneId,
+    keystone: assets.runesById[opt.keystoneId]?.name ?? fallbackBase.keystone,
+    keystoneDesc: note,
+    primaryRuneIds: opt.primaryRuneIds,
+    secondaryTree: opt.secondaryTree,
+    secondaryRuneIds: opt.secondaryRuneIds,
+    shardIds: opt.shardIds,
+    shards: [
+      STAT_SHARDS[opt.shardIds[0]].name,
+      STAT_SHARDS[opt.shardIds[1]].name,
+      STAT_SHARDS[opt.shardIds[2]].name,
+    ],
+    summonerSpellIds: realSpells,
+    skillOrder: realSkillStr,
+  })
+
+  const base = realRune0
+    ? metaToRunePage(
+        realRune0,
+        champion.runes,
+        `Configuración #1 real del parche (${realRune0.winRate.toFixed(1)}% WR en ${realRune0.play.toLocaleString('es-ES')} partidas).`
+      )
+    : { ...champion.runes, skillOrder: realSkillStr, summonerSpellIds: realSpells }
+
+  const isFighter = champion.riotTags.includes('Fighter')
+  const isMage = !isFighter && (champion.riotTags.includes('Mage') || champion.damageType === 'AP')
   const isMarksman = champion.riotTags.includes('Marksman')
   const isSupport = champion.primaryRole === 'support'
-  const isTank = champion.damageType === 'Tanque' || champion.tags.includes('tank')
+  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
   const isJungle = champion.primaryRole === 'jungle'
 
-  // Variant 1: Standard
-  const standardLabel =
-    champion.tags.includes('assassin')
+  // Variant 1: Real Meta #1 / Standard
+  const standardLabel = realRune0
+    ? `Meta #1 · ${assets.runesById[realRune0.keystoneId]?.name ?? 'Principal'}`
+    : champion.tags.includes('assassin')
       ? 'Estándar / Burst'
       : isMarksman
         ? 'Estándar / Carry'
@@ -312,8 +366,10 @@ export function buildRuneVariants(
   const standardVariant: RunePageVariant = {
     id: 'standard',
     label: standardLabel,
-    shortLabel: 'Estándar',
-    whenToPick: `Configuración más fiable en la mayoría de partidas con ${champion.name}. Ideal contra composiciones equilibradas.`,
+    shortLabel: realRune0 ? 'Meta #1' : 'Estándar',
+    whenToPick: realRune0
+      ? `Página más jugada en el meta actual (${realRune0.pickRate.toFixed(1)}% PR · ${realRune0.winRate.toFixed(1)}% WR). Recomendada por defecto para ${champion.name}.`
+      : `Configuración más fiable en la mayoría de partidas con ${champion.name}. Ideal contra composiciones equilibradas.`,
     page: hydrateRuneNames(base, assets),
   }
 
@@ -323,7 +379,16 @@ export function buildRuneVariants(
   let antiTankWhen =
     'Elígela cuando el equipo enemigo tenga 2 o más tanques/luchadores con mucha vida y peleas prolongadas.'
 
-  if (isMarksman) {
+  if (realRune1) {
+    const altKeystoneName = assets.runesById[realRune1.keystoneId]?.name ?? 'Alternativa'
+    antiTankLabel = `Meta #2 · ${altKeystoneName}`
+    antiTankWhen = `Segunda página más popular del parche (${realRune1.pickRate.toFixed(1)}% PR · ${realRune1.winRate.toFixed(1)}% WR). Ideal como alternativa según tu estilo o rival.`
+    antiTankPage = metaToRunePage(
+      realRune1,
+      base,
+      `Opción alternativa del meta actual (${realRune1.winRate.toFixed(1)}% WR en ${realRune1.play.toLocaleString('es-ES')} partidas).`
+    )
+  } else if (isMarksman) {
     antiTankPage = {
       ...base,
       primaryTree: 'precision',
@@ -406,7 +471,7 @@ export function buildRuneVariants(
   const antiTankVariant: RunePageVariant = {
     id: 'anti-tank',
     label: antiTankLabel,
-    shortLabel: isSupport && !isTank ? 'Agresiva' : 'Anti-Tanque',
+    shortLabel: realRune1 ? 'Meta #2' : isSupport && !isTank ? 'Agresiva' : 'Anti-Tanque',
     whenToPick: antiTankWhen,
     page: hydrateRuneNames(antiTankPage, assets),
   }

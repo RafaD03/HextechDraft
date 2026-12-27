@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('hextechElectron', {
   syncOverlayData: (data) => ipcRenderer.send('overlay:sync-data', data),
   getOverlayData: () => ipcRenderer.invoke('overlay:get-data'),
   getLiveGameData: () => ipcRenderer.invoke('live-game:get-data'),
+  getMetaTierList: (patchVersion) => ipcRenderer.invoke('meta:get-tierlist', patchVersion),
+  getChampionMeta: (params) => ipcRenderer.invoke('meta:get-champion', params),
   getUpdaterState: () => ipcRenderer.invoke('updater:get-state'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),

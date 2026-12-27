@@ -8,13 +8,20 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { BuildItemEntry, Champion, DDragonAssets, EnemyDraft } from '../types/lol'
+import type {
+  BuildItemEntry,
+  Champion,
+  ChampionLiveMeta,
+  DDragonAssets,
+  EnemyDraft,
+} from '../types/lol'
 import { buildLcuItemSetPayload, buildSituationalItems } from '../utils/itemBuilds'
 
 interface BuildsPanelProps {
   champion: Champion
   enemyDraft: EnemyDraft
   assets: DDragonAssets
+  liveMeta?: ChampionLiveMeta | null
   lcuConnected: boolean
   isDesktop: boolean
   compactMode?: boolean
@@ -96,15 +103,17 @@ export function BuildsPanel({
   champion,
   enemyDraft,
   assets,
+  liveMeta = null,
   lcuConnected,
   isDesktop,
   compactMode = false,
   onNotify,
 }: BuildsPanelProps) {
   const build = useMemo(
-    () => buildSituationalItems(champion, enemyDraft, assets),
-    [champion, enemyDraft, assets]
+    () => buildSituationalItems(champion, enemyDraft, assets, liveMeta),
+    [champion, enemyDraft, assets, liveMeta]
   )
+  const hasRealMetaBuild = Boolean(liveMeta && liveMeta.coreItems.length > 0)
 
   const [importing, setImporting] = useState(false)
   const [importStatus, setImportStatus] = useState<{
@@ -186,11 +195,16 @@ export function BuildsPanel({
     >
       <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Package className="h-4 w-4 text-[#c8aa6e]" />
             <h2 className="font-display text-lg font-bold tracking-wide text-[#f0e6d2]">
               Build Situacional · {champion.name}
             </h2>
+            {hasRealMetaBuild && (
+              <span className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-300 uppercase">
+                Meta Real · OP.GG
+              </span>
+            )}
           </div>
           <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
             <Sparkles className="h-3 w-3 shrink-0 text-[#0ac8b9]" />

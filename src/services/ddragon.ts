@@ -72,7 +72,9 @@ function capitalizeTitle(title: string): string {
 
 function inferDamageType(raw: RawDDragonChampion): DamageType {
   const { attack, magic, defense } = raw.info
-  if (raw.tags[0] === 'Tank' && defense >= 7 && magic <= 6 && attack <= 6) {
+  const isFighter = raw.tags.includes('Fighter')
+  // Prioritize Fighter/Bruiser over Tank whenever a champion has both tags (e.g. Trundle, Darius, Garen, Sett)
+  if (!isFighter && raw.tags[0] === 'Tank' && defense >= 7 && magic <= 6 && attack <= 6) {
     return 'Tanque'
   }
   if (attack >= 6 && magic >= 6) return 'Híbrido'
@@ -100,17 +102,18 @@ function inferPlaystyleTags(
     tags.add('dash')
     tags.add('early-game')
   }
-  if (rt.includes('Tank')) {
+  const hasFighter = rt.includes('Fighter')
+  if (hasFighter) {
+    tags.add('bruiser')
+    if (primaryRole === 'top') tags.add('splitpush')
+    if (raw.info.attack >= 7) tags.add('early-game')
+    else tags.add('scaling')
+  }
+  if (rt.includes('Tank') && !hasFighter) {
     tags.add('tank')
     tags.add('engage')
     tags.add('cc-heavy')
     if (raw.info.defense >= 8) tags.add('anti-ad')
-  }
-  if (rt.includes('Fighter')) {
-    tags.add('bruiser')
-    if (primaryRole === 'top') tags.add('splitpush')
-    if (raw.info.attack >= 8) tags.add('early-game')
-    else tags.add('scaling')
   }
   if (rt.includes('Mage')) {
     tags.add('mage')
@@ -258,7 +261,7 @@ function buildGeneratedRunePage(
     }
   }
 
-  if (mainTag === 'Tank') {
+  if (mainTag === 'Tank' && !raw.tags.includes('Fighter')) {
     const grasp = primaryRole === 'top'
     return {
       primaryTree: 'resolve',

@@ -16,13 +16,19 @@ import {
   STAT_SHARDS,
   TIER_STYLES,
 } from '../data/constants'
-import type { Champion, DDragonAssets, RunePageVariant } from '../types/lol'
+import type {
+  Champion,
+  ChampionLiveMeta,
+  DDragonAssets,
+  RunePageVariant,
+} from '../types/lol'
 import { buildRuneVariants } from '../utils/matchupGuide'
 import { ChampionAvatar } from './ChampionAvatar'
 
 interface RunesPanelProps {
   champion: Champion
   assets: DDragonAssets
+  liveMeta?: ChampionLiveMeta | null
   lcuConnected: boolean
   isDesktop: boolean
   recommendedVariantId?: RunePageVariant['id']
@@ -71,6 +77,7 @@ function OfficialIcon({
 export function RunesPanel({
   champion,
   assets,
+  liveMeta = null,
   lcuConnected,
   isDesktop,
   recommendedVariantId = 'standard',
@@ -80,9 +87,10 @@ export function RunesPanel({
   onNotify,
 }: RunesPanelProps) {
   const variants = useMemo(
-    () => buildRuneVariants(champion, assets),
-    [champion, assets]
+    () => buildRuneVariants(champion, assets, liveMeta),
+    [champion, assets, liveMeta]
   )
+  const hasRealMetaRunes = Boolean(liveMeta && liveMeta.runePages.length > 0)
 
   // Track explicit user tab choice per champion so switching champions resets cleanly
   const [tabSelection, setTabSelection] = useState<{
@@ -240,9 +248,16 @@ export function RunesPanel({
             ringClassName="border-2 border-[#c8aa6e]/80 shadow-md shadow-[#c8aa6e]/15"
           />
           <div className="min-w-0">
-            <span className="text-[10px] font-bold tracking-wider text-[#0ac8b9] uppercase">
-              Tu Pick · Páginas de Runas
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold tracking-wider text-[#0ac8b9] uppercase">
+                Tu Pick · Páginas de Runas
+              </span>
+              {hasRealMetaRunes && (
+                <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold text-emerald-300 uppercase">
+                  Meta Real
+                </span>
+              )}
+            </div>
             <div className="mt-0.5 flex items-center gap-2">
               <h2
                 className={`truncate font-display leading-none font-bold text-[#f0e6d2] ${

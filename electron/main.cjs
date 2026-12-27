@@ -3,6 +3,8 @@ const { autoUpdater } = require('electron-updater')
 const path = require('node:path')
 const { LcuWatcher } = require('./lcu.cjs')
 const { LiveClientWatcher } = require('./liveClient.cjs')
+const { MetaService } = require('./metaService.cjs')
+const { WindowsHotkeyHook } = require('./hotkeyHook.cjs')
 const { scoutLiveLobby } = require('./riotApi.cjs')
 
 const DEFAULT_OVERLAY_SHORTCUT = 'F8'
@@ -17,6 +19,9 @@ let mainWindow = null
 let overlayWindow = null
 let lcuWatcher = null
 let liveClientWatcher = null
+let metaService = null
+let hotkeyHook = null
+let lastHotkeyToggleAt = 0
 let savedNormalBounds = { width: 1440, height: 920 }
 let latestOverlayData = null
 let overlayVisible = false
@@ -277,13 +282,15 @@ function toggleOverlayWindow(forceVisible) {
     typeof forceVisible === 'boolean' ? forceVisible : !overlayVisible
 
   if (nextVisible) {
-    win.setAlwaysOnTop(true, 'screen-saver')
+    win.setAlwaysOnTop(true, 'screen-saver', 1)
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     win.setIgnoreMouseEvents(true, { forward: true })
     if (latestOverlayData) {
       win.webContents.send('overlay:data', latestOverlayData)
     }
     // showInactive() displays overlay without stealing game focus!
     win.showInactive()
+    win.moveTop()
     overlayVisible = true
   } else {
     win.hide()
@@ -292,6 +299,14 @@ function toggleOverlayWindow(forceVisible) {
 
   notifyOverlayState()
   return getOverlayStatePayload()
+}
+
+function handleOverlayHotkeyTrigger() {
+  const now = Date.now()
+  // Debounce so if both globalShortcut and Win32 GetAsyncKeyState fire together, it toggles once
+  if (now - lastHotkeyToggleAt < 300) return
+  lastHotkeyToggleAt = now
+  toggleOverlayWindow()
 }
 
 function registerOverlayShortcut(shortcutLabel = DEFAULT_OVERLAY_SHORTCUT) {
@@ -314,20 +329,55 @@ function registerOverlayShortcut(shortcutLabel = DEFAULT_OVERLAY_SHORTCUT) {
   activeOverlayShortcut = safeLabel
   activeAccelerator = nextAccelerator
 
+  let standardRegistered = false
   try {
-    shortcutRegistered = globalShortcut.register(nextAccelerator, () => {
-      toggleOverlayWindow()
+    standardRegistered = globalShortcut.register(nextAccelerator, () => {
+      handleOverlayHotkeyTrigger()
     })
   } catch {
-    shortcutRegistered = false
+    standardRegistered = false
   }
 
+  if (hotkeyHook) {
+    hotkeyHook.setShortcut(safeLabel)
+  }
+
+  shortcutRegistered = Boolean(standardRegistered || (hotkeyHook && hotkeyHook.running))
   notifyOverlayState()
   return getOverlayStatePayload()
 }
 
 function setupOverlayShortcut() {
+  if (process.platform === 'win32') {
+    hotkeyHook = new WindowsHotkeyHook()
+    hotkeyHook.on('pressed', () => {
+      handleOverlayHotkeyTrigger()
+    })
+    hotkeyHook.start(DEFAULT_OVERLAY_SHORTCUT)
+  }
   registerOverlayShortcut(DEFAULT_OVERLAY_SHORTCUT)
+}
+
+function setupMetaService() {
+  metaService = new MetaService(app.getPath('userData'))
+
+  ipcMain.handle('meta:get-tierlist', async (_event, patchVersion) => {
+    try {
+      return await metaService.getTierList(patchVersion)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('meta:get-champion', async (_event, params) => {
+    try {
+      const { championKey, role, patchVersion } = params || {}
+      if (!championKey || !role) return null
+      return await metaService.getChampionMeta(championKey, role, patchVersion)
+    } catch {
+      return null
+    }
+  })
 }
 
 function setupWindowIpc() {
@@ -490,6 +540,7 @@ app.whenReady().then(() => {
   createMainWindow()
   createOverlayWindow()
   setupWindowIpc()
+  setupMetaService()
   setupLcuBridge()
   setupOverlayShortcut()
   setupAutoUpdater()
@@ -503,11 +554,13 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  if (hotkeyHook) hotkeyHook.stop()
   if (lcuWatcher) lcuWatcher.stop()
   if (liveClientWatcher) liveClientWatcher.stop()
 })
 
 app.on('window-all-closed', () => {
+  if (hotkeyHook) hotkeyHook.stop()
   if (lcuWatcher) lcuWatcher.stop()
   if (liveClientWatcher) liveClientWatcher.stop()
   if (process.platform !== 'darwin') {

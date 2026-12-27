@@ -51,6 +51,7 @@
         }
       ],
       "icon": "build/icon.ico",
+      "requestedExecutionLevel": "requireAdministrator",
       "artifactName": "HextechDraft-Setup-${version}.exe"
     },
     "nsis": {

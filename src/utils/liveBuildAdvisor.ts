@@ -2,6 +2,7 @@ import { getItemIconUrl } from '../data/constants'
 import type {
   BuildItemEntry,
   Champion,
+  ChampionLiveMeta,
   DDragonAssets,
   LiveBuildAdvice,
   LiveGameSnapshot,
@@ -64,7 +65,8 @@ function hasItemTag(id: string, tag: string, assets: DDragonAssets): boolean {
 export function computeLiveNextItemAdvice(
   myChampion: Champion,
   liveGame: LiveGameSnapshot,
-  assets: DDragonAssets
+  assets: DDragonAssets,
+  liveMeta?: ChampionLiveMeta | null
 ): LiveBuildAdvice {
   const ownedIds = new Set(liveGame.me.items.map((it) => it.id))
   const hasAnyBoots = liveGame.me.items.some((it) => BOOT_IDS.has(it.id))
@@ -84,13 +86,18 @@ export function computeLiveNextItemAdvice(
       }
     })
 
-  // Archetype flags for my champion
+  // Archetype flags for my champion (Fighter prioritized over Tank!)
   const isMarksman = myChampion.riotTags.includes('Marksman')
-  const isTank = myChampion.damageType === 'Tanque' || myChampion.tags.includes('tank')
+  const isFighter = myChampion.riotTags.includes('Fighter')
+  const isTank =
+    !isFighter &&
+    (myChampion.damageType === 'Tanque' || myChampion.riotTags[0] === 'Tank')
   const isSupport = myChampion.primaryRole === 'support'
   const isEnchanter = myChampion.tags.includes('enchanter')
   const isMage =
-    !isTank && (myChampion.riotTags.includes('Mage') || myChampion.damageType === 'AP')
+    !isTank &&
+    !isFighter &&
+    (myChampion.riotTags.includes('Mage') || myChampion.damageType === 'AP')
   const isAdAssassin =
     myChampion.tags.includes('assassin') && myChampion.damageType === 'AD'
 
@@ -249,6 +256,37 @@ export function computeLiveNextItemAdvice(
     pool.push({ id, priority, tag, reason })
   }
 
+  // 0. Prioritize the champion's REAL Meta Core Build first (1st and 2nd Core items before situational detours!)
+  const emptyDraft = { top: null, jungle: null, mid: null, adc: null, support: null }
+  const baselineBuild = buildSituationalItems(myChampion, emptyDraft, assets, liveMeta)
+  const ownedCoreCount = baselineBuild.core.filter((it) => ownedIds.has(it.id)).length
+
+  // If the player hasn't finished their 1st Core item yet, keep Core #1 top priority (priority 98)
+  baselineBuild.core.forEach((it, idx) => {
+    const corePrio =
+      ownedCoreCount === 0 && idx === 0
+        ? 98
+        : ownedCoreCount <= 1 && idx <= 1
+          ? 91 - idx * 2
+          : 82 - idx * 2
+    const label = liveMeta?.coreItems?.length ? 'Core Meta Real' : 'Core Principal'
+    addCandidate(
+      it.id,
+      corePrio,
+      label,
+      `Objeto Core #${idx + 1} del meta actual para ${myChampion.name} — prioriza completar tu núcleo de daño/escala.`
+    )
+  })
+
+  if (!hasAnyBoots && liveGame.gameTime >= 300) {
+    addCandidate(
+      baselineBuild.boots.id,
+      86,
+      'Botas Meta',
+      `Aún no tienes botas mejoradas → complétalas para ganar movilidad y rotaciones.`
+    )
+  }
+
   // 1. Counter fed AD Assassin / Burst
   if (fedAdThreat) {
     const desc = `${fedAdThreat.name} enemigo va ${fedAdThreat.kda} (Nvl ${fedAdThreat.level})${fedAdThreat.hasLethality ? ' con letalidad' : ''}`
@@ -401,32 +439,11 @@ export function computeLiveNextItemAdvice(
     )
   }
 
-  // 7. Fill remaining options from the champion's standard unowned Core + Situational build
-  const emptyDraft = { top: null, jungle: null, mid: null, adc: null, support: null }
-  const baselineBuild = buildSituationalItems(myChampion, emptyDraft, assets)
-
-  if (!hasAnyBoots && liveGame.gameTime >= 300) {
-    addCandidate(
-      baselineBuild.boots.id,
-      78,
-      'Botas',
-      `Aún no tienes botas mejoradas → complétalas para ganar movilidad y rotaciones.`
-    )
-  }
-
-  baselineBuild.core.forEach((it, idx) => {
-    addCandidate(
-      it.id,
-      76 - idx * 3,
-      'Core Principal',
-      `Siguiente pico de poder natural para ${myChampion.name} al no haber una amenaza crítica sin cubrir.`
-    )
-  })
-
+  // 7. Fill remaining options from situational meta pool
   baselineBuild.situational.forEach((it, idx) => {
     addCandidate(
       it.id,
-      65 - idx * 2,
+      68 - idx * 2,
       it.tag || 'Situacional',
       it.reason || `Complemento sólido para escalar en el juego tardío con ${myChampion.name}.`
     )

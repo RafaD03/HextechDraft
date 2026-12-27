@@ -41,7 +41,13 @@ import { TierListView } from './components/TierListView'
 import { UpdateBanner } from './components/UpdateBanner'
 import { ROLE_LABELS, ROLES, SAMPLE_ENEMY_DRAFTS } from './data/constants'
 import { createFallbackAssets, loadDataDragonAssets } from './services/ddragon'
+import {
+  applyTierListMetaToAssets,
+  fetchLiveChampionMeta,
+  fetchLiveTierListMeta,
+} from './services/metaClient'
 import type {
+  ChampionLiveMeta,
   ChampionPool,
   DDragonAssets,
   EnemyDraft,
@@ -134,6 +140,11 @@ export function App() {
   const [assets, setAssets] = useState<DDragonAssets>(() => createFallbackAssets())
   const [loadingDDragon, setLoadingDDragon] = useState(true)
   const [ddragonError, setDdragonError] = useState<string | null>(null)
+  const [tierMetaLive, setTierMetaLive] = useState(false)
+  const [championMetaEntry, setChampionMetaEntry] = useState<{
+    key: string
+    data: ChampionLiveMeta
+  } | null>(null)
 
   const [lcuStatus, setLcuStatus] = useState<LcuStatus>(INITIAL_LCU_STATUS)
   const [lcuSession, setLcuSession] = useState<LcuChampSelectSession | null>(null)
@@ -205,7 +216,7 @@ export function App() {
     []
   )
 
-  // 1. Load live Riot Data Dragon bundle
+  // 1. Load live Riot Data Dragon bundle + merge real OP.GG meta tier list
   useEffect(() => {
     let cancelled = false
     loadDataDragonAssets()
@@ -213,13 +224,21 @@ export function App() {
         if (cancelled) return
         setAssets(liveAssets)
         setDdragonError(null)
+        setLoadingDDragon(false)
+
+        // Enrich all 173 champions with real OP.GG patch WR/PR/BR/Tier & Counters
+        fetchLiveTierListMeta(liveAssets.version)
+          .then((tierMeta) => {
+            if (cancelled || !tierMeta) return
+            setAssets((current) => applyTierListMetaToAssets(current, tierMeta))
+            setTierMetaLive(true)
+          })
+          .catch(() => {})
       })
       .catch((err: unknown) => {
         if (cancelled) return
         setDdragonError(err instanceof Error ? err.message : 'Sin conexión a Data Dragon')
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDDragon(false)
+        setLoadingDDragon(false)
       })
     return () => {
       cancelled = true
@@ -840,6 +859,30 @@ export function App() {
     recommendations[0]?.champion ??
     assets.champions[0]
 
+  // Fetch real per-champion & role OP.GG meta (core build, boots, skills, runes, counters)
+  const activeMetaKey = activeChampion?.numericKey
+    ? `${assets.version}:${activeChampion.numericKey}:${userRole}`
+    : ''
+
+  useEffect(() => {
+    if (!activeChampion?.numericKey || !activeMetaKey) return
+    let cancelled = false
+    fetchLiveChampionMeta(activeChampion.numericKey, userRole, assets.version)
+      .then((meta) => {
+        if (cancelled || !meta) return
+        setChampionMetaEntry({ key: activeMetaKey, data: meta })
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [activeChampion?.numericKey, userRole, assets.version, activeMetaKey])
+
+  const activeChampionMeta: ChampionLiveMeta | null =
+    championMetaEntry && championMetaEntry.key === activeMetaKey
+      ? championMetaEntry.data
+      : null
+
   const fullAllyDraft: TeamDraft = useMemo(
     () => ({
       ...allyTeammates,
@@ -856,19 +899,19 @@ export function App() {
   const laneStrategy = useMemo(
     () =>
       activeChampion && laneOpponent
-        ? buildLaneStrategy(activeChampion, laneOpponent)
+        ? buildLaneStrategy(activeChampion, laneOpponent, activeChampionMeta)
         : null,
-    [activeChampion, laneOpponent]
+    [activeChampion, laneOpponent, activeChampionMeta]
   )
 
   const fallbackSkillGuide = useMemo(
-    () => buildSkillGuide(activeChampion, laneOpponent),
-    [activeChampion, laneOpponent]
+    () => buildSkillGuide(activeChampion, laneOpponent, activeChampionMeta),
+    [activeChampion, laneOpponent, activeChampionMeta]
   )
 
   const activeBuild = useMemo(
-    () => buildSituationalItems(activeChampion, enemyDraft, assets),
-    [activeChampion, enemyDraft, assets]
+    () => buildSituationalItems(activeChampion, enemyDraft, assets, activeChampionMeta),
+    [activeChampion, enemyDraft, assets, activeChampionMeta]
   )
 
   const effectiveLiveGame: LiveGameSnapshot | null = useMemo(() => {
@@ -889,9 +932,14 @@ export function App() {
   const liveBuildAdvice = useMemo(
     () =>
       effectiveLiveGame && liveChampion
-        ? computeLiveNextItemAdvice(liveChampion, effectiveLiveGame, assets)
+        ? computeLiveNextItemAdvice(
+            liveChampion,
+            effectiveLiveGame,
+            assets,
+            liveChampion.id === activeChampion.id ? activeChampionMeta : null
+          )
         : null,
-    [effectiveLiveGame, liveChampion, assets]
+    [effectiveLiveGame, liveChampion, assets, activeChampion.id, activeChampionMeta]
   )
 
   const banSuggestions = useMemo(
@@ -1022,7 +1070,7 @@ export function App() {
                 </span>
                 {!compactMode && (
                   <span className="rounded border border-[#0ac8b9]/40 bg-[#0ac8b9]/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[#0ac8b9] uppercase">
-                    {isDesktop ? 'v1.0 · LCU' : 'Web · Data Dragon'}
+                    {isDesktop ? `v${updaterState.currentVersion} · LCU` : 'Web · Data Dragon'}
                   </span>
                 )}
               </div>
@@ -1274,6 +1322,12 @@ export function App() {
                           {assets.champions.length}
                         </strong>
                       </span>
+                      {tierMetaLive && (
+                        <>
+                          <span className="text-slate-600">|</span>
+                          <span className="font-bold text-emerald-300">Meta Real</span>
+                        </>
+                      )}
                     </>
                   )}
                 </>
@@ -1377,12 +1431,14 @@ export function App() {
                   laneOpponent={laneOpponent}
                   userRole={userRole}
                   strategy={laneStrategy}
+                  liveMeta={activeChampionMeta}
                   compactMode
                 />
 
                 <RunesPanel
                   champion={activeChampion}
                   assets={assets}
+                  liveMeta={activeChampionMeta}
                   lcuConnected={lcuStatus.connected}
                   isDesktop={isDesktop}
                   recommendedVariantId={
@@ -1408,6 +1464,7 @@ export function App() {
                   champion={activeChampion}
                   enemyDraft={enemyDraft}
                   assets={assets}
+                  liveMeta={activeChampionMeta}
                   lcuConnected={lcuStatus.connected}
                   isDesktop={isDesktop}
                   compactMode
@@ -1464,6 +1521,7 @@ export function App() {
                     laneOpponent={laneOpponent}
                     userRole={userRole}
                     strategy={laneStrategy}
+                    liveMeta={activeChampionMeta}
                   />
 
                   <LiveBuildAdvisorCard
@@ -1479,6 +1537,7 @@ export function App() {
                     champion={activeChampion}
                     enemyDraft={enemyDraft}
                     assets={assets}
+                    liveMeta={activeChampionMeta}
                     lcuConnected={lcuStatus.connected}
                     isDesktop={isDesktop}
                     onNotify={showToast}
@@ -1528,6 +1587,7 @@ export function App() {
                   <RunesPanel
                     champion={activeChampion}
                     assets={assets}
+                    liveMeta={activeChampionMeta}
                     lcuConnected={lcuStatus.connected}
                     isDesktop={isDesktop}
                     recommendedVariantId={

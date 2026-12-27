@@ -8,7 +8,14 @@ import {
   Swords,
 } from 'lucide-react'
 import { ROLE_LABELS } from '../data/constants'
-import type { Champion, LaneStrategy, PhaseEdge, Role, SkillGuide } from '../types/lol'
+import type {
+  Champion,
+  ChampionLiveMeta,
+  LaneStrategy,
+  PhaseEdge,
+  Role,
+  SkillGuide,
+} from '../types/lol'
 import { buildSkillGuide } from '../utils/matchupGuide'
 import { ChampionAvatar } from './ChampionAvatar'
 
@@ -17,6 +24,7 @@ interface LaneStrategyCardProps {
   laneOpponent: Champion | null
   userRole: Role
   strategy: LaneStrategy | null
+  liveMeta?: ChampionLiveMeta | null
   compactMode?: boolean
 }
 
@@ -128,11 +136,12 @@ export function LaneStrategyCard({
   laneOpponent,
   userRole,
   strategy,
+  liveMeta = null,
   compactMode = false,
 }: LaneStrategyCardProps) {
   // When no direct lane opponent is selected yet, show the base skill guide + prompt
   if (!laneOpponent || !strategy) {
-    const baseGuide = buildSkillGuide(myChampion, null)
+    const baseGuide = buildSkillGuide(myChampion, null, liveMeta)
     return (
       <section
         className={`rounded-2xl border border-slate-800/90 bg-[#11192a]/90 shadow-xl shadow-black/30 ${

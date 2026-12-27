@@ -434,6 +434,80 @@ export interface OverlayDataSnapshot {
   }[]
 }
 
+export interface MetaCounterEntry {
+  championKey: number
+  winRate: number
+  delta: number
+  games: number
+}
+
+export interface MetaTierRoleStats {
+  role: Role
+  play: number
+  winRate: number
+  pickRate: number
+  banRate: number
+  tier: Tier
+  counters: MetaCounterEntry[]
+}
+
+export interface MetaTierChampionSummary {
+  championKey: number
+  roles: Role[]
+  primaryRole: Role | null
+  winRate: number
+  pickRate: number
+  banRate: number
+  tier: Tier
+  byRole: Partial<Record<Role, MetaTierRoleStats>>
+}
+
+export interface MetaTierListData {
+  source: string
+  patchVersion: string
+  updatedAt: number
+  byChampionKey: Record<number, MetaTierChampionSummary>
+}
+
+export interface MetaRuneOption {
+  primaryTree: RuneTreeId
+  keystoneId: number
+  primaryRuneIds: [number, number, number]
+  secondaryTree: RuneTreeId
+  secondaryRuneIds: [number, number]
+  shardIds: [StatShardId, StatShardId, StatShardId]
+  play: number
+  winRate: number
+  pickRate: number
+}
+
+export interface ChampionLiveMeta {
+  source: string
+  patchVersion: string
+  championKey: number
+  role: Role
+  winRate: number
+  pickRate: number
+  banRate: number
+  tier: Tier
+  bootsId: string | null
+  coreItems: string[]
+  situationalItems: {
+    id: string
+    pickRate: number
+    winRate: number
+  }[]
+  skillOrder: {
+    firstThreeLevels: ['Q' | 'W' | 'E', 'Q' | 'W' | 'E', 'Q' | 'W' | 'E']
+    maxOrder: ('R' | 'Q' | 'W' | 'E')[]
+    shortOrder: string
+    pickRate: number
+  } | null
+  summonerSpellIds: [string, string] | null
+  runePages: MetaRuneOption[]
+  counters: MetaCounterEntry[]
+}
+
 export interface UpdaterState {
   status:
     | 'idle'
@@ -481,6 +555,12 @@ export interface HextechElectronApi {
   syncOverlayData: (data: OverlayDataSnapshot) => void
   getOverlayData: () => Promise<OverlayDataSnapshot | null>
   getLiveGameData: () => Promise<LiveGameSnapshot | null>
+  getMetaTierList: (patchVersion: string) => Promise<MetaTierListData | null>
+  getChampionMeta: (params: {
+    championKey: number
+    role: Role
+    patchVersion: string
+  }) => Promise<ChampionLiveMeta | null>
   getUpdaterState: () => Promise<UpdaterState>
   checkForUpdates: () => Promise<UpdaterState>
   installUpdate: () => Promise<boolean>

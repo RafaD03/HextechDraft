@@ -2,6 +2,7 @@ import { getItemIconUrl } from '../data/constants'
 import type {
   BuildItemEntry,
   Champion,
+  ChampionLiveMeta,
   DDragonAssets,
   EnemyDraft,
   LcuImportItemSetPayload,
@@ -83,12 +84,14 @@ function makeItem(
 }
 
 /**
- * Generates a dynamic Core + Boots + Situational build adapted to the current enemy draft
+ * Generates a dynamic Core + Boots + Situational build adapted to the current enemy draft,
+ * using real live meta (OP.GG) as primary source and Fighter > Tank fallback priority.
  */
 export function buildSituationalItems(
   champion: Champion,
   enemyDraft: EnemyDraft,
-  assets: DDragonAssets
+  assets: DDragonAssets,
+  liveMeta?: ChampionLiveMeta | null
 ): SituationalBuild {
   const enemies = Object.values(enemyDraft)
     .filter((id): id is string => Boolean(id))
@@ -103,27 +106,33 @@ export function buildSituationalItems(
 
   const isMarksman = champion.riotTags.includes('Marksman')
   const isSupport = champion.primaryRole === 'support'
-  const isTank = champion.damageType === 'Tanque' || champion.tags.includes('tank')
+  // Prioritize Fighter (Bruiser) over Tank whenever a champion has both tags (e.g. Trundle)
+  const isFighter = champion.riotTags.includes('Fighter')
+  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
   const isEnchanter = champion.tags.includes('enchanter')
   const isMage =
-    !isTank && (champion.riotTags.includes('Mage') || champion.damageType === 'AP')
+    !isTank && !isFighter && (champion.riotTags.includes('Mage') || champion.damageType === 'AP')
   const isAssassinAd =
     champion.tags.includes('assassin') && champion.damageType === 'AD'
 
-  // 1. Dynamic Boots choice
-  let bootsId = '3158'
-  let bootsTag = 'Estándar'
-  let bootsReason = 'Aceleración de habilidades y hechizos de invocador.'
+  // 1. Dynamic Boots choice (starts from live Meta boots if available!)
+  let bootsId = liveMeta?.bootsId || '3158'
+  let bootsTag = liveMeta?.bootsId ? 'Meta Real' : 'Estándar'
+  let bootsReason = liveMeta?.bootsId
+    ? `Botas más jugadas en el meta actual para ${champion.name}.`
+    : 'Aceleración de habilidades y hechizos de invocador.'
 
-  if (isMarksman) {
-    bootsId = '3006'
-    bootsReason = 'Velocidad de ataque clave para maximizar tu DPS temprano.'
-  } else if (isMage && !isSupport) {
-    bootsId = '3020'
-    bootsReason = 'Penetración mágica plana para maximizar el burst en objetivos frágiles.'
-  } else if (isTank || champion.tags.includes('bruiser')) {
-    bootsId = '3047'
-    bootsReason = 'Mitigación de daño físico y ataques básicos en intercambios.'
+  if (!liveMeta?.bootsId) {
+    if (isMarksman) {
+      bootsId = '3006'
+      bootsReason = 'Velocidad de ataque clave para maximizar tu DPS temprano.'
+    } else if (isMage && !isSupport) {
+      bootsId = '3020'
+      bootsReason = 'Penetración mágica plana para maximizar el burst en objetivos frágiles.'
+    } else if (isTank || isFighter || champion.tags.includes('bruiser')) {
+      bootsId = '3047'
+      bootsReason = 'Mitigación de daño físico y ataques básicos en intercambios.'
+    }
   }
 
   // Override boots dynamically against extreme enemy profiles (unless strict crit marksman)
@@ -142,38 +151,50 @@ export function buildSituationalItems(
     }
   }
 
-  // 2. Core 3 items by class archetype
-  let coreIds: [string, string, string] = ['3078', '3053', '3161']
-  if (isMarksman) {
-    if (champion.id === 'vayne' || champion.id === 'kaisa' || champion.id === 'kogmaw') {
-      coreIds = ['6672', '3124', '3153']
-    } else if (champion.id === 'ezreal') {
-      coreIds = ['3078', '3161', '6694']
+  // 2. Core 3 items: use REAL live meta core order first, else archetype fallback (Fighter > Tank!)
+  let coreIds: string[] = []
+  if (liveMeta && liveMeta.coreItems.length >= 2) {
+    coreIds = liveMeta.coreItems.slice(0, 3)
+  }
+
+  if (coreIds.length < 3) {
+    let fallbackCore: [string, string, string] = ['3074', '3078', '3053']
+    if (isMarksman) {
+      if (champion.id === 'vayne' || champion.id === 'kaisa' || champion.id === 'kogmaw') {
+        fallbackCore = ['6672', '3124', '3153']
+      } else if (champion.id === 'ezreal') {
+        fallbackCore = ['3078', '3161', '6694']
+      } else {
+        fallbackCore = ['6672', '3031', '3094']
+      }
+    } else if (isEnchanter) {
+      fallbackCore = ['6617', '3107', '3504']
+    } else if (isSupport && isTank) {
+      fallbackCore = ['3190', '3109', '3050']
+    } else if (isTank) {
+      fallbackCore = ['3068', '2502', '3110']
+    } else if (isMage) {
+      if (champion.id === 'lillia' || champion.id === 'brand' || champion.id === 'mordekaiser') {
+        fallbackCore = ['6653', '3116', '3157']
+      } else if (champion.id === 'sylas' || champion.id === 'diana' || champion.id === 'gwen') {
+        fallbackCore = ['3115', '4645', '3157']
+      } else {
+        fallbackCore = ['6655', '4645', '3089']
+      }
+    } else if (isAssassinAd) {
+      fallbackCore = ['3142', '6692', '6694']
     } else {
-      coreIds = ['6672', '3031', '3094']
+      // Fighter / Bruiser / Splitpusher priority
+      fallbackCore =
+        champion.id === 'aatrox' || champion.id === 'riven'
+          ? ['6692', '3071', '3053']
+          : ['3078', '3074', '3053']
     }
-  } else if (isEnchanter) {
-    coreIds = ['6617', '3107', '3504']
-  } else if (isSupport && isTank) {
-    coreIds = ['3190', '3109', '3050']
-  } else if (isTank) {
-    coreIds = ['3068', '2502', '3110']
-  } else if (isMage) {
-    if (champion.id === 'lillia' || champion.id === 'brand' || champion.id === 'mordekaiser') {
-      coreIds = ['6653', '3116', '3157']
-    } else if (champion.id === 'sylas' || champion.id === 'diana' || champion.id === 'gwen') {
-      coreIds = ['3115', '4645', '3157']
-    } else {
-      coreIds = ['6655', '4645', '3089']
+
+    for (const id of fallbackCore) {
+      if (coreIds.length >= 3) break
+      if (!coreIds.includes(id)) coreIds.push(id)
     }
-  } else if (isAssassinAd) {
-    coreIds = ['3142', '6692', '6694']
-  } else {
-    // Bruiser / Fighter AD
-    coreIds =
-      champion.id === 'aatrox' || champion.id === 'riven'
-        ? ['6692', '3071', '3053']
-        : ['3078', '3071', '3053']
   }
 
   // 3. Dynamic Situational Items (3 slots tailored to current enemy team!)
@@ -238,6 +259,18 @@ export function buildSituationalItems(
     }
   }
 
+  // Fill remaining situational slots from REAL live meta situational items first!
+  if (liveMeta && liveMeta.situationalItems.length > 0) {
+    for (const sit of liveMeta.situationalItems) {
+      if (situational.length >= 3) break
+      pushSituational(
+        sit.id,
+        'Meta Real',
+        `Opción situacional frecuente en el parche (${sit.winRate.toFixed(1)}% WR · ${sit.pickRate.toFixed(1)}% PR).`
+      )
+    }
+  }
+
   // Fill remaining situational slots with reliable class options
   const fallbackPool: [string, string, string][] = isMarksman
     ? [
@@ -280,10 +313,15 @@ export function buildSituationalItems(
   if (apEnemies.length >= 2) adaptationReasons.push('resistencia mágica')
   if (tankEnemies.length >= 2) adaptationReasons.push('penetración anti-tanques')
 
+  const metaPrefix =
+    liveMeta && liveMeta.coreItems.length >= 2
+      ? `Build real del meta (${liveMeta.source.toUpperCase()})`
+      : 'Build recomendada'
+
   const adaptationSummary =
     adaptationReasons.length > 0
-      ? `Adaptada al draft rival priorizando ${adaptationReasons.join(', ')}.`
-      : 'Build estándar optimizada; añade enemigos arriba para ajustar situacionales.'
+      ? `${metaPrefix} adaptada priorizando ${adaptationReasons.join(', ')}.`
+      : `${metaPrefix} en orden óptimo del parche; añade enemigos arriba para ajustar situacionales.`
 
   return {
     boots: makeItem(bootsId, assets, bootsTag, bootsReason),

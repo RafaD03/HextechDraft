@@ -9,5 +9,12 @@ export default defineConfig({
     watch: {
       ignored: ['**/release/**'],
     },
+    proxy: {
+      '/api/opgg': {
+        target: 'https://lol-api-champion.op.gg',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/opgg/, ''),
+      },
+    },
   },
 })
