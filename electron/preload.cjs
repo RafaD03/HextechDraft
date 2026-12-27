@@ -1,0 +1,45 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('hextechElectron', {
+  isDesktop: true,
+  getLcuStatus: () => ipcRenderer.invoke('lcu:get-status'),
+  refreshLcu: () => ipcRenderer.invoke('lcu:refresh'),
+  importRunes: (payload) => ipcRenderer.invoke('lcu:import-runes', payload),
+  importItemSet: (payload) => ipcRenderer.invoke('lcu:import-item-set', payload),
+  scoutLcuLobby: () => ipcRenderer.invoke('lcu:scout-lobby'),
+  scoutLiveLobby: (params) => ipcRenderer.invoke('riot:scout-lobby', params),
+  getWindowState: () => ipcRenderer.invoke('window:get-state'),
+  setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', enabled),
+  setCompactMode: (enabled) => ipcRenderer.invoke('window:set-compact-mode', enabled),
+  getOverlayState: () => ipcRenderer.invoke('overlay:get-state'),
+  toggleOverlay: (forceVisible) => ipcRenderer.invoke('overlay:toggle', forceVisible),
+  setOverlayShortcut: (shortcut) => ipcRenderer.invoke('overlay:set-shortcut', shortcut),
+  syncOverlayData: (data) => ipcRenderer.send('overlay:sync-data', data),
+  getOverlayData: () => ipcRenderer.invoke('overlay:get-data'),
+  getLiveGameData: () => ipcRenderer.invoke('live-game:get-data'),
+  onLiveGameUpdate: (callback) => {
+    const handler = (_event, snapshot) => callback(snapshot)
+    ipcRenderer.on('live-game:update', handler)
+    return () => ipcRenderer.removeListener('live-game:update', handler)
+  },
+  onOverlayState: (callback) => {
+    const handler = (_event, state) => callback(state)
+    ipcRenderer.on('overlay:state', handler)
+    return () => ipcRenderer.removeListener('overlay:state', handler)
+  },
+  onOverlayData: (callback) => {
+    const handler = (_event, data) => callback(data)
+    ipcRenderer.on('overlay:data', handler)
+    return () => ipcRenderer.removeListener('overlay:data', handler)
+  },
+  onLcuStatus: (callback) => {
+    const handler = (_event, status) => callback(status)
+    ipcRenderer.on('lcu:status', handler)
+    return () => ipcRenderer.removeListener('lcu:status', handler)
+  },
+  onChampSelect: (callback) => {
+    const handler = (_event, session) => callback(session)
+    ipcRenderer.on('lcu:champ-select', handler)
+    return () => ipcRenderer.removeListener('lcu:champ-select', handler)
+  },
+})

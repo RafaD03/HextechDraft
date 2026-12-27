@@ -1,0 +1,212 @@
+import type { Role } from '../types/lol'
+
+/**
+ * Accurate primary + flex lane assignments for League of Legends champions
+ * keyed by lowercase Data Dragon champion ID (e.g. "leesin", "monkeyking", "aurelionsol").
+ * Any newly released future champion automatically falls back to Riot tags inference.
+ */
+export const CHAMPION_ROLE_MAP: Record<string, Role[]> = {
+  // Top laners & flex
+  aatrox: ['top'],
+  ambessa: ['top', 'jungle'],
+  aurora: ['mid', 'top'],
+  camille: ['top'],
+  chogath: ['top'],
+  darius: ['top'],
+  drmundo: ['top', 'jungle'],
+  fiora: ['top'],
+  gangplank: ['top'],
+  garen: ['top'],
+  gnar: ['top'],
+  gragas: ['top', 'jungle', 'mid'],
+  gwen: ['top', 'jungle'],
+  hecarim: ['jungle'],
+  heimerdinger: ['top', 'mid', 'support'],
+  illaoi: ['top'],
+  irelia: ['top', 'mid'],
+  jax: ['top', 'jungle'],
+  jayce: ['top', 'mid'],
+  kayle: ['top', 'mid'],
+  kennen: ['top', 'mid'],
+  kled: ['top'],
+  ksante: ['top'],
+  malphite: ['top'],
+  mordekaiser: ['top'],
+  nasus: ['top'],
+  olaf: ['top', 'jungle'],
+  ornn: ['top'],
+  pantheon: ['top', 'mid', 'support', 'jungle'],
+  poppy: ['jungle', 'top', 'support'],
+  quinn: ['top'],
+  renekton: ['top'],
+  riven: ['top'],
+  rumble: ['top', 'mid'],
+  sett: ['top'],
+  shen: ['top', 'support'],
+  singed: ['top'],
+  sion: ['top'],
+  tahmkench: ['top', 'support'],
+  teemo: ['top'],
+  trundle: ['top', 'jungle'],
+  tryndamere: ['top'],
+  urgot: ['top'],
+  vladimir: ['mid', 'top'],
+  volibear: ['top', 'jungle'],
+  warwick: ['jungle', 'top'],
+  monkeyking: ['jungle', 'top'],
+  yasuo: ['mid', 'top'],
+  yone: ['mid', 'top'],
+  yorick: ['top'],
+  zac: ['jungle', 'top', 'support'],
+
+  // Junglers
+  amumu: ['jungle', 'support'],
+  belveth: ['jungle'],
+  briar: ['jungle'],
+  diana: ['jungle', 'mid'],
+  ekko: ['jungle', 'mid'],
+  elise: ['jungle', 'support'],
+  evelynn: ['jungle'],
+  fiddlesticks: ['jungle'],
+  graves: ['jungle'],
+  ivern: ['jungle'],
+  jarvaniv: ['jungle'],
+  karthus: ['jungle'],
+  kayn: ['jungle'],
+  khazix: ['jungle'],
+  kindred: ['jungle'],
+  leesin: ['jungle'],
+  lillia: ['jungle'],
+  masteryi: ['jungle'],
+  nidalee: ['jungle'],
+  nocturne: ['jungle'],
+  nunu: ['jungle'],
+  rammus: ['jungle'],
+  reksai: ['jungle'],
+  rengar: ['jungle', 'top'],
+  sejuani: ['jungle'],
+  shaco: ['jungle', 'support'],
+  shyvana: ['jungle'],
+  skarner: ['jungle', 'top'],
+  sylas: ['mid', 'jungle'],
+  talon: ['mid', 'jungle'],
+  udyr: ['jungle', 'top'],
+  vi: ['jungle'],
+  viego: ['jungle'],
+  xinzhao: ['jungle'],
+  zed: ['mid', 'jungle'],
+  zyra: ['support', 'jungle'],
+
+  // Mid laners
+  ahri: ['mid'],
+  akali: ['mid', 'top'],
+  akshan: ['mid', 'top'],
+  anivia: ['mid'],
+  annie: ['mid'],
+  aurelionsol: ['mid'],
+  azir: ['mid'],
+  brand: ['support', 'mid', 'jungle'],
+  cassiopeia: ['mid', 'top'],
+  corki: ['mid', 'adc'],
+  fizz: ['mid'],
+  galio: ['mid', 'support'],
+  hwei: ['mid', 'support'],
+  kassadin: ['mid'],
+  katarina: ['mid'],
+  leblanc: ['mid'],
+  lissandra: ['mid'],
+  lux: ['support', 'mid'],
+  malzahar: ['mid'],
+  mel: ['mid', 'support'],
+  naafiri: ['mid', 'jungle'],
+  neeko: ['mid', 'support'],
+  orianna: ['mid'],
+  qiyana: ['mid', 'jungle'],
+  ryze: ['mid', 'top'],
+  swain: ['mid', 'support'],
+  syndra: ['mid'],
+  taliyah: ['mid', 'jungle'],
+  twistedfate: ['mid'],
+  veigar: ['mid'],
+  velkoz: ['support', 'mid'],
+  vex: ['mid'],
+  viktor: ['mid'],
+  xerath: ['support', 'mid'],
+  ziggs: ['mid', 'adc'],
+  zoe: ['mid'],
+
+  // ADCs
+  aphelios: ['adc'],
+  ashe: ['adc', 'support'],
+  caitlyn: ['adc'],
+  draven: ['adc'],
+  ezreal: ['adc'],
+  jhin: ['adc'],
+  jinx: ['adc'],
+  kaisa: ['adc'],
+  kalista: ['adc'],
+  kogmaw: ['adc'],
+  lucian: ['adc'],
+  missfortune: ['adc'],
+  nilah: ['adc'],
+  samira: ['adc'],
+  senna: ['support', 'adc'],
+  sivir: ['adc'],
+  smolder: ['adc', 'mid'],
+  tristana: ['adc', 'mid'],
+  twitch: ['adc'],
+  varus: ['adc'],
+  vayne: ['adc', 'top'],
+  xayah: ['adc'],
+  yunara: ['adc'],
+  zeri: ['adc'],
+
+  // Supports
+  alistar: ['support'],
+  bard: ['support'],
+  blitzcrank: ['support'],
+  braum: ['support'],
+  janna: ['support'],
+  karma: ['support', 'mid'],
+  leona: ['support'],
+  lulu: ['support'],
+  maokai: ['support', 'jungle', 'top'],
+  milio: ['support'],
+  morgana: ['support', 'mid'],
+  nami: ['support'],
+  nautilus: ['support'],
+  pyke: ['support'],
+  rakan: ['support'],
+  rell: ['support'],
+  renata: ['support'],
+  seraphine: ['support', 'mid', 'adc'],
+  sona: ['support'],
+  soraka: ['support'],
+  taric: ['support'],
+  thresh: ['support'],
+  yuumi: ['support'],
+  zilean: ['support'],
+}
+
+export function inferRolesFromRiotTags(id: string, riotTags: string[]): Role[] {
+  const mapped = CHAMPION_ROLE_MAP[id.toLowerCase()]
+  if (mapped && mapped.length > 0) return mapped
+
+  const primary = riotTags[0]
+  const secondary = riotTags[1]
+  const roles: Role[] = []
+
+  if (primary === 'Marksman') roles.push('adc')
+  else if (primary === 'Support') roles.push('support')
+  else if (primary === 'Mage') roles.push('mid')
+  else if (primary === 'Assassin') roles.push('mid', 'jungle')
+  else if (primary === 'Tank') roles.push('top', 'support')
+  else if (primary === 'Fighter') roles.push('top', 'jungle')
+
+  if (secondary === 'Support' && !roles.includes('support')) roles.push('support')
+  if (secondary === 'Mage' && !roles.includes('mid')) roles.push('mid')
+  if (secondary === 'Assassin' && !roles.includes('jungle')) roles.push('jungle')
+  if (secondary === 'Marksman' && !roles.includes('adc')) roles.push('adc')
+
+  return roles.length > 0 ? roles : ['mid']
+}
