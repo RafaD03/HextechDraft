@@ -383,6 +383,7 @@ export interface RiotApiSettings {
   overlayScale: number
   autoAcceptMatch: boolean
   autoImportBuild: boolean
+  autoToggleOverlayInGame: boolean
 }
 
 export type ScoutBadgeType = 'otp' | 'winstreak' | 'tilted' | 'autofill' | 'high_wr'
@@ -570,6 +571,7 @@ export interface HextechElectronApi {
   toggleOverlay: (forceVisible?: boolean) => Promise<OverlayState>
   setOverlayShortcut: (shortcut: OverlayShortcut) => Promise<OverlayState>
   setOverlayScale: (scale: number) => Promise<OverlayState>
+  setAutoToggleOverlay?: (enabled: boolean) => Promise<boolean>
   syncOverlayData: (data: OverlayDataSnapshot) => void
   getOverlayData: () => Promise<OverlayDataSnapshot | null>
   getLiveGameData: () => Promise<LiveGameSnapshot | null>

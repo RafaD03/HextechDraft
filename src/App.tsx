@@ -335,6 +335,10 @@ export function App() {
       api.setAutoAccept(savedSettings.autoAcceptMatch).catch(() => {})
     }
 
+    if (api.setAutoToggleOverlay) {
+      api.setAutoToggleOverlay(savedSettings.autoToggleOverlayInGame).catch(() => {})
+    }
+
     api
       .getLiveGameData?.()
       .then((snap) => {
@@ -777,6 +781,9 @@ export function App() {
     const api = window.hextechElectron
     if (api?.setAutoAccept) {
       api.setAutoAccept(next.autoAcceptMatch).catch(() => {})
+    }
+    if (api?.setAutoToggleOverlay) {
+      api.setAutoToggleOverlay(next.autoToggleOverlayInGame).catch(() => {})
     }
     if (api?.setOverlayScale) {
       try {
@@ -2053,7 +2060,7 @@ export function App() {
         {/* Settings Modal */}
         {settingsModalOpen && (
           <SettingsModal
-            key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}-${riotSettings.overlayScale}-${riotSettings.autoAcceptMatch}-${riotSettings.autoImportBuild}`}
+            key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}-${riotSettings.overlayScale}-${riotSettings.autoAcceptMatch}-${riotSettings.autoImportBuild}-${riotSettings.autoToggleOverlayInGame}`}
             isOpen
             settings={riotSettings}
             updaterState={updaterState}

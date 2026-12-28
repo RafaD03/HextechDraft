@@ -1,3 +1,7 @@
+import {
+  isItemCompatibleWithProfile,
+  resolveEffectiveBuildProfile,
+} from '../data/championArchetypes'
 import { getItemIconUrl } from '../data/constants'
 import type {
   BuildItemEntry,
@@ -164,19 +168,14 @@ export function computeLiveNextItemAdvice(
       }
     })
 
-  // Archetype flags for my champion (Fighter prioritized over Tank!)
-  const isMarksman = myChampion.riotTags.includes('Marksman')
-  const isFighter = myChampion.riotTags.includes('Fighter')
-  const isTank =
-    !isFighter &&
-    (myChampion.damageType === 'Tanque' || myChampion.riotTags[0] === 'Tank')
+  // Authoritative + dynamic build profile (cross-checked with liveMeta core + player's own equipped items!)
+  const profile = resolveEffectiveBuildProfile(myChampion, assets, liveMeta, ownedIds)
+  const isMarksman = profile.isMarksman
+  const isTank = profile.isTank
   const isSupport = myChampion.primaryRole === 'support'
-  const isEnchanter = myChampion.tags.includes('enchanter')
-  const isMage =
-    !isTank &&
-    (myChampion.damageType === 'AP' || (!isFighter && myChampion.riotTags.includes('Mage')))
-  const isAdAssassin =
-    myChampion.tags.includes('assassin') && myChampion.damageType === 'AD'
+  const isEnchanter = profile.isEnchanter
+  const isMage = profile.isAp && !isEnchanter && !isTank
+  const isAdAssassin = profile.archetype === 'ad-assassin'
 
   // Analyze real enemy threats (KDA + level advantage + actual purchased items!)
   let armorItemCount = 0
@@ -340,6 +339,7 @@ export function computeLiveNextItemAdvice(
 
   const addCandidate = (id: string, priority: number, tag: string, reason: string) => {
     if (ownedIds.has(id) || conflictsWithExisting(id, ownedIds)) return
+    if (!BOOT_IDS.has(id) && !isItemCompatibleWithProfile(id, profile)) return
     if (BOOT_IDS.has(id) && hasAnyBoots) return
     if (ANTI_HEAL_COMPLETED_IDS.has(id) && hasAntiHeal) return
     if (pool.some((c) => c.id === id)) return
@@ -587,8 +587,8 @@ export function computeLiveNextItemAdvice(
     }
   }
 
-  // 3. Counter heavy enemy Armor stacking (for AD damage dealers)
-  if (armorItemCount >= 2 && myChampion.damageType !== 'AP' && !isTank && !isSupport) {
+  // 3. Counter heavy enemy Armor stacking (for AD damage dealers ONLY)
+  if (armorItemCount >= 2 && profile.isAd && !isTank && !isSupport) {
     const stackers = armorStackerNames.slice(0, 2).join(' y ')
     if (isMarksman) {
       addCandidate(
@@ -614,8 +614,8 @@ export function computeLiveNextItemAdvice(
     }
   }
 
-  // 4. Counter heavy enemy Magic Resist stacking (for AP damage dealers)
-  if (mrItemCount >= 2 && (isMage || myChampion.damageType === 'AP')) {
+  // 4. Counter heavy enemy Magic Resist stacking (for AP damage dealers ONLY)
+  if (mrItemCount >= 2 && isMage) {
     const stackers = mrStackerNames.slice(0, 2).join(' y ')
     addCandidate(
       '3135',
@@ -660,8 +660,11 @@ export function computeLiveNextItemAdvice(
     }
   }
 
-  // 6. Counter Fed Crit Carries for Tanks/Bruisers
-  if ((fedCritThreat || critItemCount >= 3) && (isTank || myChampion.tags.includes('bruiser'))) {
+  // 6. Counter Fed Crit Carries for Tanks / AD Bruisers (AP Bruisers use Zhonya instead!)
+  if (
+    (fedCritThreat || critItemCount >= 3) &&
+    (isTank || profile.archetype === 'ad-bruiser')
+  ) {
     const critName = fedCritThreat?.name ?? 'los carries críticos'
     addCandidate(
       '3143',
@@ -802,7 +805,13 @@ export function computeLiveNextItemAdvice(
             ]
 
   for (const fb of fallbackCandidates) {
-    if (ownedIds.has(fb.id) || conflictsWithExisting(fb.id, ownedIds)) continue
+    if (
+      ownedIds.has(fb.id) ||
+      conflictsWithExisting(fb.id, ownedIds) ||
+      !isItemCompatibleWithProfile(fb.id, profile)
+    ) {
+      continue
+    }
     if (pool.some((c) => c.id === fb.id)) continue
     pool.push(fb)
   }

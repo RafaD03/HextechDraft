@@ -1,3 +1,7 @@
+import {
+  isItemCompatibleWithProfile,
+  resolveEffectiveBuildProfile,
+} from '../data/championArchetypes'
 import { getItemIconUrl } from '../data/constants'
 import type {
   BuildItemEntry,
@@ -121,17 +125,14 @@ export function buildSituationalItems(
   const tankEnemies = enemies.filter((e) => e.tags.includes('tank'))
   const ccEnemies = enemies.filter((e) => e.tags.includes('cc-heavy'))
 
-  const isMarksman = champion.riotTags.includes('Marksman')
+  const profile = resolveEffectiveBuildProfile(champion, assets, liveMeta)
+  const isMarksman = profile.isMarksman
   const isSupport = champion.primaryRole === 'support'
-  // Prioritize Fighter (Bruiser) over Tank whenever a champion has both tags (e.g. Trundle)
-  const isFighter = champion.riotTags.includes('Fighter')
-  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
-  const isEnchanter = champion.tags.includes('enchanter')
-  const isMage =
-    !isTank &&
-    (champion.damageType === 'AP' || (!isFighter && champion.riotTags.includes('Mage')))
-  const isAssassinAd =
-    champion.tags.includes('assassin') && champion.damageType === 'AD'
+  const isTank = profile.isTank
+  const isEnchanter = profile.isEnchanter
+  const isMage = profile.isAp && !isEnchanter && !isTank
+  const isFighter = profile.archetype === 'ad-bruiser'
+  const isAssassinAd = profile.archetype === 'ad-assassin'
 
   // 1. Dynamic Boots choice (starts from live Meta boots if available!)
   let bootsId = liveMeta?.bootsId || '3158'
@@ -220,7 +221,14 @@ export function buildSituationalItems(
   const usedIds = new Set<string>([bootsId, ...coreIds])
 
   const pushSituational = (id: string, tag: string, reason: string) => {
-    if (usedIds.has(id) || conflictsWithExisting(id, usedIds) || situational.length >= 3) return
+    if (
+      usedIds.has(id) ||
+      conflictsWithExisting(id, usedIds) ||
+      !isItemCompatibleWithProfile(id, profile) ||
+      situational.length >= 3
+    ) {
+      return
+    }
     usedIds.add(id)
     situational.push(makeItem(id, assets, tag, reason))
   }

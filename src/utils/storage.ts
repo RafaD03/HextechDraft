@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS: RiotApiSettings = {
   overlayScale: DEFAULT_OVERLAY_SCALE,
   autoAcceptMatch: true,
   autoImportBuild: true,
+  autoToggleOverlayInGame: true,
 }
 
 export function loadChampionPool(): ChampionPool {
@@ -139,6 +140,10 @@ export function loadRiotSettings(): RiotApiSettings {
         typeof parsed.autoAcceptMatch === 'boolean' ? parsed.autoAcceptMatch : true,
       autoImportBuild:
         typeof parsed.autoImportBuild === 'boolean' ? parsed.autoImportBuild : true,
+      autoToggleOverlayInGame:
+        typeof parsed.autoToggleOverlayInGame === 'boolean'
+          ? parsed.autoToggleOverlayInGame
+          : true,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }

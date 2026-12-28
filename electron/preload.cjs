@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('hextechElectron', {
   toggleOverlay: (forceVisible) => ipcRenderer.invoke('overlay:toggle', forceVisible),
   setOverlayShortcut: (shortcut) => ipcRenderer.invoke('overlay:set-shortcut', shortcut),
   setOverlayScale: (scale) => ipcRenderer.invoke('overlay:set-scale', scale),
+  setAutoToggleOverlay: (enabled) => ipcRenderer.invoke('overlay:set-auto-toggle', enabled),
   syncOverlayData: (data) => ipcRenderer.send('overlay:sync-data', data),
   getOverlayData: () => ipcRenderer.invoke('overlay:get-data'),
   getLiveGameData: () => ipcRenderer.invoke('live-game:get-data'),

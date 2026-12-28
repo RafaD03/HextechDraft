@@ -4,6 +4,11 @@ import {
   CURATED_CHAMPIONS_BY_KEY,
 } from '../data/champions'
 import {
+  ENCHANTER_IDS,
+  getAuthoritativeDamageType,
+  getAuthoritativeExtraTags,
+} from '../data/championArchetypes'
+import {
   DDRAGON_CDN_BASE,
   FALLBACK_DDRAGON_VERSION,
   getChampionAvatarUrl,
@@ -45,7 +50,7 @@ interface RawDDragonChampion {
 }
 
 const VERSIONS_URL = 'https://ddragon.leagueoflegends.com/api/versions.json'
-const CACHE_KEY = 'hextechdraft_ddragon_v4'
+const CACHE_KEY = 'hextechdraft_ddragon_v5'
 
 interface RawDDragonItem {
   name: string
@@ -71,16 +76,7 @@ function capitalizeTitle(title: string): string {
 }
 
 function inferDamageType(raw: RawDDragonChampion): DamageType {
-  const { attack, magic, defense } = raw.info
-  const isFighter = raw.tags.includes('Fighter')
-  // Prioritize Fighter/Bruiser over Tank whenever a champion has both tags (e.g. Trundle, Darius, Garen, Sett)
-  if (!isFighter && raw.tags[0] === 'Tank' && defense >= 7 && magic <= 6 && attack <= 6) {
-    return 'Tanque'
-  }
-  if (attack >= 6 && magic >= 6) return 'Híbrido'
-  if (magic > attack) return 'AP'
-  if (raw.tags.includes('Mage') && attack <= 4) return 'AP'
-  return 'AD'
+  return getAuthoritativeDamageType(raw.id, raw.tags, raw.info)
 }
 
 function inferDifficulty(diff: number): Champion['difficulty'] {
@@ -129,7 +125,7 @@ function inferPlaystyleTags(
     if (rt.includes('Tank')) {
       tags.add('engage')
       tags.add('cc-heavy')
-    } else {
+    } else if (ENCHANTER_IDS.has(raw.id.toLowerCase())) {
       tags.add('enchanter')
       tags.add('healing')
       tags.add('anti-assassin')
@@ -158,6 +154,9 @@ function inferPlaystyleTags(
   if (antiDashIds.has(raw.id.toLowerCase())) tags.add('anti-dash')
 
   if (damageType === 'Tanque' && !tags.has('tank')) tags.add('tank')
+  for (const extra of getAuthoritativeExtraTags(raw.id)) {
+    tags.add(extra)
+  }
   if (tags.size === 0) tags.add('scaling')
   return Array.from(tags)
 }

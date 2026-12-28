@@ -5,6 +5,7 @@ import {
   Globe,
   Keyboard,
   KeyRound,
+  Layers,
   Loader2,
   Maximize2,
   PackageCheck,
@@ -66,6 +67,9 @@ export function SettingsModal({
   const [autoImportBuild, setAutoImportBuild] = useState<boolean>(
     settings.autoImportBuild
   )
+  const [autoToggleOverlayInGame, setAutoToggleOverlayInGame] = useState<boolean>(
+    settings.autoToggleOverlayInGame
+  )
   const [showKey, setShowKey] = useState(false)
   const overlayScaleRef = useRef(overlayScale)
 
@@ -110,6 +114,7 @@ export function SettingsModal({
       overlayScale,
       autoAcceptMatch,
       autoImportBuild,
+      autoToggleOverlayInGame,
     })
     onClose()
   }
@@ -329,6 +334,42 @@ export function SettingsModal({
                 }`}
               >
                 {autoImportBuild ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={autoToggleOverlayInGame}
+              onClick={() => setAutoToggleOverlayInGame((v) => !v)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                autoToggleOverlayInGame
+                  ? 'border-[#c8aa6e]/55 bg-[#c8aa6e]/12 text-slate-100'
+                  : 'border-slate-800 bg-[#141d30] text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <Layers
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    autoToggleOverlayInGame ? 'text-[#c8aa6e]' : 'text-slate-500'
+                  }`}
+                />
+                <div>
+                  <div className="text-xs font-bold">
+                    Abrir y cerrar Overlay automáticamente en partida
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Muestra el Overlay al comenzar la partida y lo oculta al terminar (sigues pudiendo alternarlo con tu atajo).
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  autoToggleOverlayInGame
+                    ? 'bg-[#c8aa6e]/20 text-[#f0e6d2]'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {autoToggleOverlayInGame ? 'ON' : 'OFF'}
               </span>
             </button>
           </div>

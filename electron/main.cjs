@@ -25,6 +25,9 @@ let lastHotkeyToggleAt = 0
 let savedNormalBounds = { width: 1440, height: 920 }
 let latestOverlayData = null
 let overlayVisible = false
+let autoToggleOverlayInGame = true
+let wasLiveGameActive = false
+let wasLcuInGame = false
 let activeOverlayShortcut = DEFAULT_OVERLAY_SHORTCUT
 let activeOverlayScale = DEFAULT_OVERLAY_SCALE
 let shortcutRegistered = false
@@ -500,6 +503,14 @@ function setupWindowIpc() {
     return getOverlayStatePayload()
   })
 
+  ipcMain.handle('overlay:set-auto-toggle', (_event, enabled) => {
+    autoToggleOverlayInGame = Boolean(enabled)
+    console.log(
+      `[HextechDraft][Overlay] Auto-abrir/cerrar en partida: ${autoToggleOverlayInGame ? 'ACTIVADO' : 'DESACTIVADO'}`
+    )
+    return autoToggleOverlayInGame
+  })
+
   ipcMain.on('overlay:sync-data', (_event, data) => {
     latestOverlayData = data
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -517,6 +528,15 @@ function setupLcuBridge() {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('lcu:status', status)
     }
+
+    const nowInGame = Boolean(status && status.inGame)
+    if (wasLcuInGame && !nowInGame && autoToggleOverlayInGame && overlayVisible) {
+      console.log(
+        `[HextechDraft][Overlay] Partida finalizada (LCU fase=${status?.phase || 'None'}) → Overlay ocultado automáticamente.`
+      )
+      toggleOverlayWindow(false)
+    }
+    wasLcuInGame = nowInGame
   })
 
   lcuWatcher.on('champ-select', (session) => {
@@ -613,6 +633,22 @@ function setupLcuBridge() {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('live-game:update', snapshot)
     }
+
+    const isLiveActive = Boolean(snapshot && snapshot.active)
+    if (autoToggleOverlayInGame) {
+      if (!wasLiveGameActive && isLiveActive) {
+        console.log(
+          '[HextechDraft][Overlay] Partida iniciada (Live Client :2999) → Overlay abierto automáticamente.'
+        )
+        toggleOverlayWindow(true)
+      } else if (wasLiveGameActive && !isLiveActive && overlayVisible) {
+        console.log(
+          '[HextechDraft][Overlay] Partida terminada (Live Client :2999 desconectado) → Overlay ocultado automáticamente.'
+        )
+        toggleOverlayWindow(false)
+      }
+    }
+    wasLiveGameActive = isLiveActive
   })
 
   ipcMain.handle('live-game:get-data', () => {

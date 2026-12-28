@@ -1,3 +1,4 @@
+import { resolveEffectiveBuildProfile } from '../data/championArchetypes'
 import { STAT_SHARDS } from '../data/constants'
 import type {
   Champion,
@@ -343,11 +344,10 @@ export function buildRuneVariants(
       )
     : { ...champion.runes, skillOrder: realSkillStr, summonerSpellIds: realSpells }
 
-  const isFighter = champion.riotTags.includes('Fighter')
-  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
-  const isMage =
-    !isTank && (champion.damageType === 'AP' || (!isFighter && champion.riotTags.includes('Mage')))
-  const isMarksman = champion.riotTags.includes('Marksman')
+  const profile = resolveEffectiveBuildProfile(champion, assets, liveMeta)
+  const isTank = profile.isTank
+  const isMage = profile.isAp && !profile.isEnchanter && !isTank
+  const isMarksman = profile.isMarksman
   const isSupport = champion.primaryRole === 'support'
   const isJungle = champion.primaryRole === 'jungle'
 
