@@ -9,6 +9,23 @@ import type {
   SituationalBuild,
 } from '../types/lol'
 
+export const LIFELINE_IDS = new Set(['3053', '3156'])
+export const ARMOR_PEN_IDS = new Set(['3033', '3036', '6694'])
+const EXCLUSIVE_ITEM_GROUPS = [LIFELINE_IDS, ARMOR_PEN_IDS]
+
+export function conflictsWithExisting(
+  candidateId: string,
+  existingIds: Iterable<string>
+): boolean {
+  for (const group of EXCLUSIVE_ITEM_GROUPS) {
+    if (!group.has(candidateId)) continue
+    for (const existing of existingIds) {
+      if (existing !== candidateId && group.has(existing)) return true
+    }
+  }
+  return false
+}
+
 const FALLBACK_ITEM_NAMES: Record<string, { name: string; gold: number }> = {
   '3006': { name: 'Grebas de berserker', gold: 1100 },
   '3020': { name: 'Botas de hechicero', gold: 1100 },
@@ -111,7 +128,8 @@ export function buildSituationalItems(
   const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
   const isEnchanter = champion.tags.includes('enchanter')
   const isMage =
-    !isTank && !isFighter && (champion.riotTags.includes('Mage') || champion.damageType === 'AP')
+    !isTank &&
+    (champion.damageType === 'AP' || (!isFighter && champion.riotTags.includes('Mage')))
   const isAssassinAd =
     champion.tags.includes('assassin') && champion.damageType === 'AD'
 
@@ -202,7 +220,7 @@ export function buildSituationalItems(
   const usedIds = new Set<string>([bootsId, ...coreIds])
 
   const pushSituational = (id: string, tag: string, reason: string) => {
-    if (usedIds.has(id) || situational.length >= 3) return
+    if (usedIds.has(id) || conflictsWithExisting(id, usedIds) || situational.length >= 3) return
     usedIds.add(id)
     situational.push(makeItem(id, assets, tag, reason))
   }
@@ -242,6 +260,12 @@ export function buildSituationalItems(
       pushSituational('3157', 'Anti-AD', `Armadura + Estasis para anular a ${adNames}.`)
     } else if (isTank) {
       pushSituational('3143', 'Anti-AD', `Reduce críticos y el DPS físico de ${adNames}.`)
+    } else if (isEnchanter) {
+      if (!usedIds.has('3190')) {
+        pushSituational('3190', 'Anti-AD', `Escudo en área y armadura para proteger al equipo de ${adNames}.`)
+      } else {
+        pushSituational('3157', 'Anti-AD', `Armadura + Estasis para anular el burst físico de ${adNames}.`)
+      }
     } else {
       pushSituational('3026', 'Anti-AD', `Armadura y resurrección frente al daño físico de ${adNames}.`)
     }

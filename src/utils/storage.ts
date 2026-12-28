@@ -1,9 +1,27 @@
-import type { ChampionPool, OverlayShortcut, RiotApiSettings, Role } from '../types/lol'
+import type {
+  ChampionPool,
+  OverlayShortcut,
+  RiotApiSettings,
+  RiotRegion,
+  Role,
+} from '../types/lol'
 
 const POOL_STORAGE_KEY = 'hextechdraft_champion_pool_v1'
 const SETTINGS_STORAGE_KEY = 'hextechdraft_riot_settings_v1'
 const ONBOARDING_STORAGE_KEY = 'hextechdraft_onboarding_seen_v1'
 const VALID_SHORTCUTS: OverlayShortcut[] = ['F8', 'Insert', 'F9', 'Ctrl+Shift+H']
+const VALID_REGIONS: RiotRegion[] = [
+  'EUW1',
+  'EUN1',
+  'NA1',
+  'LA1',
+  'LA2',
+  'BR1',
+  'KR',
+  'TR1',
+  'OC1',
+  'JP1',
+]
 
 export const MIN_OVERLAY_SCALE = 70
 export const MAX_OVERLAY_SCALE = 115
@@ -54,11 +72,21 @@ export function loadChampionPool(): ChampionPool {
     if (!raw) return { ...EMPTY_POOL }
     const parsed = JSON.parse(raw) as Partial<ChampionPool>
     return {
-      top: Array.isArray(parsed.top) ? parsed.top : [],
-      jungle: Array.isArray(parsed.jungle) ? parsed.jungle : [],
-      mid: Array.isArray(parsed.mid) ? parsed.mid : [],
-      adc: Array.isArray(parsed.adc) ? parsed.adc : [],
-      support: Array.isArray(parsed.support) ? parsed.support : [],
+      top: Array.isArray(parsed.top)
+        ? parsed.top.filter((id): id is string => typeof id === 'string')
+        : [],
+      jungle: Array.isArray(parsed.jungle)
+        ? parsed.jungle.filter((id): id is string => typeof id === 'string')
+        : [],
+      mid: Array.isArray(parsed.mid)
+        ? parsed.mid.filter((id): id is string => typeof id === 'string')
+        : [],
+      adc: Array.isArray(parsed.adc)
+        ? parsed.adc.filter((id): id is string => typeof id === 'string')
+        : [],
+      support: Array.isArray(parsed.support)
+        ? parsed.support.filter((id): id is string => typeof id === 'string')
+        : [],
     }
   } catch {
     return { ...EMPTY_POOL }
@@ -98,9 +126,13 @@ export function loadRiotSettings(): RiotApiSettings {
       parsed.overlayShortcut && VALID_SHORTCUTS.includes(parsed.overlayShortcut)
         ? parsed.overlayShortcut
         : 'F8'
+    const region =
+      parsed.region && VALID_REGIONS.includes(parsed.region)
+        ? parsed.region
+        : 'EUW1'
     return {
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      region: parsed.region || 'EUW1',
+      region,
       overlayShortcut: shortcut,
       overlayScale: clampOverlayScale(parsed.overlayScale),
       autoAcceptMatch:

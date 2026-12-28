@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { ROLE_LABELS } from '../data/constants'
-import type { LaneStrategy, OverlayDataSnapshot, PhaseEdge } from '../types/lol'
+import type { LaneStrategy, LiveGamePhase, OverlayDataSnapshot, PhaseEdge } from '../types/lol'
 
 interface OverlayHudProps {
   data: OverlayDataSnapshot
@@ -16,10 +16,26 @@ interface OverlayHudProps {
   showCloseHint?: boolean
 }
 
-const SKILL_COLORS: Record<'Q' | 'W' | 'E', string> = {
+const SKILL_COLORS: Record<'R' | 'Q' | 'W' | 'E', string> = {
+  R: 'border-amber-400/60 bg-amber-500/20 text-amber-200',
   Q: 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200',
   W: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200',
   E: 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200',
+}
+
+const LIVE_PHASE_PILL: Record<LiveGamePhase, { label: string; className: string }> = {
+  early: {
+    label: 'Early',
+    className: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
+  },
+  mid: {
+    label: 'Mid',
+    className: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+  },
+  late: {
+    label: 'Late',
+    className: 'border-rose-400/40 bg-rose-500/15 text-rose-200',
+  },
 }
 
 const COMPLETED_BOOT_IDS = new Set([
@@ -70,9 +86,13 @@ export function OverlayHud({
     (remainingBoots ? 1 : 0) + remainingCore.length + remainingSituational.length
   const boughtCount = Math.max(0, totalRecommendedCount - remainingCount)
 
-  // Show Level 1-3 skill opening only before reaching Level 3 in-game
+  // Skill progression transition:
+  // Level 0-2 -> Nvl 1-3 opening | Level 3-6 -> Maxeo (hasta Nvl 6) | Level 7+ -> hidden
   const liveLevel = data.liveGame?.level ?? 0
   const showEarlySkills = liveLevel < 3 && data.firstThreeLevels?.length === 3
+  const showMaxOrder =
+    liveLevel >= 3 && liveLevel <= 6 && data.skillMaxOrder?.length > 0
+  const livePhase = data.liveGame?.advice?.context?.phase ?? null
 
   return (
     <div className="w-[316px] select-none overflow-hidden rounded-xl border border-[#c8aa6e]/45 bg-[#090e1a]/90 text-slate-100 shadow-2xl shadow-black/90 backdrop-blur-md">
@@ -188,7 +208,7 @@ export function OverlayHud({
             </>
           )}
 
-          {/* Auto-hiding Level 1-3 Skill Opening (disappears at Level 3+) */}
+          {/* Auto-transitioning Skill Strip: Nvl 1–3 (<3) -> Maxeo (3–6) -> hidden (7+) */}
           {showEarlySkills && (
             <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-1.5">
               <span className="flex items-center gap-1 text-[8.5px] font-bold tracking-wider text-slate-300 uppercase">
@@ -233,6 +253,34 @@ export function OverlayHud({
               </div>
             </div>
           )}
+
+          {showMaxOrder && (
+            <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-1.5">
+              <span className="flex items-center gap-1 text-[8.5px] font-bold tracking-wider text-slate-300 uppercase">
+                <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+                Maxeo
+                <span className="font-normal tracking-normal text-slate-500 normal-case">
+                  hasta Nvl 6
+                </span>
+              </span>
+              <div className="flex items-center gap-0.5">
+                {data.skillMaxOrder.map((sk, idx) => (
+                  <div key={`${sk}-${idx}`} className="flex items-center gap-0.5">
+                    <span
+                      className={`flex h-4.5 w-4.5 items-center justify-center rounded border font-display text-[10px] font-bold ${SKILL_COLORS[sk]}`}
+                    >
+                      {sk}
+                    </span>
+                    {idx < data.skillMaxOrder.length - 1 && (
+                      <span className="px-0.5 text-[9px] font-bold text-slate-500">
+                        &gt;
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* BLOCK 2: Build recomendada (Siguiente objeto en vivo + Botas, Core y Situacionales restantes) */}
@@ -242,10 +290,17 @@ export function OverlayHud({
               <Package className="h-3 w-3 text-[#c8aa6e]" />
               Build Recomendada
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               {boughtCount > 0 && (
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">
                   {boughtCount} ya comprados
+                </span>
+              )}
+              {livePhase && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[8px] font-bold tracking-wide uppercase ${LIVE_PHASE_PILL[livePhase].className}`}
+                >
+                  {LIVE_PHASE_PILL[livePhase].label}
                 </span>
               )}
               {data.liveGame && (

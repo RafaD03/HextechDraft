@@ -100,10 +100,10 @@ function parseWebTierList(raw: any, patchVersion: string): MetaTierListData | nu
             )
             .slice(0, 3)
             .map((c: { champion_id: number; play: number; win: number }) => {
-              const play = Number(c.play)
-              const counterWinRate = Number(
-                (((play - Number(c.win)) / play) * 100).toFixed(1)
-              )
+              const play = Number(c.play) || 0
+              const champWins = Number(c.win) || 0
+              const counterWinRate =
+                play > 0 ? Number((((play - champWins) / play) * 100).toFixed(1)) : 50
               return {
                 championKey: Number(c.champion_id),
                 winRate: counterWinRate,
@@ -147,6 +147,54 @@ function parseWebTierList(raw: any, patchVersion: string): MetaTierListData | nu
     patchVersion,
     updatedAt: Date.now(),
     byChampionKey,
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeRuneEntry(r: any): MetaRuneOption | null {
+  if (!r) return null
+  const primaryIdsRaw = Array.isArray(r.primary_rune_ids)
+    ? r.primary_rune_ids.map(Number)
+    : String(r.primary_rune_ids || '')
+        .trim()
+        .split(/\s+/)
+        .map(Number)
+        .filter(Boolean)
+
+  const secondaryIdsRaw = Array.isArray(r.secondary_rune_ids)
+    ? r.secondary_rune_ids.map(Number)
+    : String(r.secondary_rune_ids || '')
+        .trim()
+        .split(/\s+/)
+        .map(Number)
+        .filter(Boolean)
+
+  const statIdsRaw = Array.isArray(r.stat_mod_ids)
+    ? r.stat_mod_ids.map(Number)
+    : String(r.stat_mod_ids || '')
+        .trim()
+        .split(/\s+/)
+        .map(Number)
+        .filter(Boolean)
+
+  if (primaryIdsRaw.length < 4 || secondaryIdsRaw.length < 2) return null
+
+  const play = Number(r.play) || 0
+  const win = Number(r.win) || 0
+  return {
+    primaryTree: TREE_ID_TO_KEY[Number(r.primary_page_id)] || 'precision',
+    keystoneId: primaryIdsRaw[0],
+    primaryRuneIds: [primaryIdsRaw[1], primaryIdsRaw[2], primaryIdsRaw[3]],
+    secondaryTree: TREE_ID_TO_KEY[Number(r.secondary_page_id)] || 'resolve',
+    secondaryRuneIds: [secondaryIdsRaw[0], secondaryIdsRaw[1]],
+    shardIds: [
+      SHARD_ID_TO_KEY[statIdsRaw[0]] || 'attack_speed',
+      SHARD_ID_TO_KEY[statIdsRaw[1]] || 'adaptive',
+      SHARD_ID_TO_KEY[statIdsRaw[2]] || 'health_scaling',
+    ],
+    play,
+    winRate: play > 0 ? Number(((win / play) * 100).toFixed(1)) : 50,
+    pickRate: Number(((Number(r.pick_rate) || 0) * 100).toFixed(1)),
   }
 }
 
@@ -230,33 +278,26 @@ function parseWebChampionMeta(raw: any, championKey: number, role: Role, patchVe
   const summonerSpellIds: [string, string] | null =
     topSpells.length >= 2 ? [topSpells[0], topSpells[1]] : null
 
+  const parsedRunes: MetaRuneOption[] = (Array.isArray(data.runes) ? data.runes : [])
+    .map(normalizeRuneEntry)
+    .filter((entry: MetaRuneOption | null): entry is MetaRuneOption => entry !== null)
+
+  if (parsedRunes.length < 2 && Array.isArray(data.rune_pages)) {
+    for (const grp of data.rune_pages) {
+      if (Array.isArray(grp.builds) && grp.builds[0]) {
+        const norm = normalizeRuneEntry(grp.builds[0])
+        if (norm) parsedRunes.push(norm)
+      }
+    }
+  }
+
   const runePages: MetaRuneOption[] = []
   const seenRune = new Set<string>()
-  for (const r of Array.isArray(data.runes) ? data.runes : []) {
-    const pIds = Array.isArray(r.primary_rune_ids) ? r.primary_rune_ids.map(Number) : []
-    const sIds = Array.isArray(r.secondary_rune_ids) ? r.secondary_rune_ids.map(Number) : []
-    const mIds = Array.isArray(r.stat_mod_ids) ? r.stat_mod_ids.map(Number) : []
-    if (pIds.length < 4 || sIds.length < 2) continue
-    const sig = `${pIds[0]}:${pIds.slice(1, 4).join(',')}:${sIds.slice(0, 2).join(',')}`
+  for (const r of parsedRunes) {
+    const sig = `${r.keystoneId}:${r.primaryRuneIds.join(',')}:${r.secondaryRuneIds.join(',')}`
     if (seenRune.has(sig)) continue
     seenRune.add(sig)
-    const play = Number(r.play) || 0
-    const win = Number(r.win) || 0
-    runePages.push({
-      primaryTree: TREE_ID_TO_KEY[Number(r.primary_page_id)] || 'precision',
-      keystoneId: pIds[0],
-      primaryRuneIds: [pIds[1], pIds[2], pIds[3]],
-      secondaryTree: TREE_ID_TO_KEY[Number(r.secondary_page_id)] || 'resolve',
-      secondaryRuneIds: [sIds[0], sIds[1]],
-      shardIds: [
-        SHARD_ID_TO_KEY[mIds[0]] || 'attack_speed',
-        SHARD_ID_TO_KEY[mIds[1]] || 'adaptive',
-        SHARD_ID_TO_KEY[mIds[2]] || 'health_scaling',
-      ],
-      play,
-      winRate: play > 0 ? Number(((win / play) * 100).toFixed(1)) : 50,
-      pickRate: Number(((Number(r.pick_rate) || 0) * 100).toFixed(1)),
-    })
+    runePages.push(r)
     if (runePages.length >= 3) break
   }
 
@@ -266,7 +307,8 @@ function parseWebChampionMeta(raw: any, championKey: number, role: Role, patchVe
       .filter((c: { play?: number }) => c && Number(c.play) >= 30)
       .sort(
         (a: { win: number; play: number }, b: { win: number; play: number }) =>
-          a.win / a.play - b.win / b.play
+          (Number(a.win) || 0) / (Number(a.play) || 1) -
+          (Number(b.win) || 0) / (Number(b.play) || 1)
       )
       .slice(0, 3)
   }
@@ -275,8 +317,10 @@ function parseWebChampionMeta(raw: any, championKey: number, role: Role, patchVe
     .filter((c: { champion_id?: number; play?: number }) => c && Number(c.champion_id) > 0 && Number(c.play) >= 10)
     .slice(0, 3)
     .map((c: { champion_id: number; play: number; win: number }) => {
-      const play = Number(c.play)
-      const counterWinRate = Number((((play - Number(c.win)) / play) * 100).toFixed(1))
+      const play = Number(c.play) || 0
+      const champWins = Number(c.win) || 0
+      const counterWinRate =
+        play > 0 ? Number((((play - champWins) / play) * 100).toFixed(1)) : 50
       return {
         championKey: Number(c.champion_id),
         winRate: counterWinRate,
@@ -319,7 +363,17 @@ export async function fetchLiveTierListMeta(
   const cacheKey = `hextechdraft_meta_tierlist_${patchVersion}`
   try {
     const cached = sessionStorage.getItem(cacheKey)
-    if (cached) return JSON.parse(cached) as MetaTierListData
+    if (cached) {
+      const parsed = JSON.parse(cached) as MetaTierListData
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.byChampionKey &&
+        typeof parsed.byChampionKey === 'object'
+      ) {
+        return parsed
+      }
+    }
   } catch {
     // Ignore storage issues
   }
@@ -399,11 +453,13 @@ export function applyTierListMetaToAssets(
 
     // Replace counters with real OP.GG matchup counters when available
     let nextCounters = champ.counters
-    if (primaryRoleStats && primaryRoleStats.counters.length >= 3) {
+    if (primaryRoleStats && primaryRoleStats.counters.length > 0) {
       const mapped: CounterInfo[] = []
+      const seenIds = new Set<string>()
       for (const c of primaryRoleStats.counters) {
         const counterChamp = assets.championsByKey[c.championKey]
-        if (!counterChamp) continue
+        if (!counterChamp || seenIds.has(counterChamp.id)) continue
+        seenIds.add(counterChamp.id)
         const existingCurated = champ.counters.find(
           (ex) => ex.championId === counterChamp.id
         )
@@ -421,6 +477,15 @@ export function applyTierListMetaToAssets(
             existingCurated?.reason ||
             `Counter real del parche (${c.winRate.toFixed(1)}% WR en ${c.games.toLocaleString('es-ES')} partidas frente a ${champ.name}).`,
         })
+        if (mapped.length >= 3) break
+      }
+      if (mapped.length > 0 && mapped.length < 3) {
+        for (const fallback of champ.counters) {
+          if (seenIds.has(fallback.championId)) continue
+          seenIds.add(fallback.championId)
+          mapped.push(fallback)
+          if (mapped.length >= 3) break
+        }
       }
       if (mapped.length === 3) {
         nextCounters = [mapped[0], mapped[1], mapped[2]]

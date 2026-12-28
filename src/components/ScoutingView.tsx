@@ -10,6 +10,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react'
+import { useMemo } from 'react'
 import { ROLE_LABELS } from '../data/constants'
 import type {
   Champion,
@@ -78,8 +79,11 @@ export function ScoutingView({
   onOpenSettings,
 }: ScoutingViewProps) {
   const isDev = import.meta.env.DEV
-  const demoPlayers = isDev ? buildDemoScoutPlayers(allyDraft, enemyDraft) : []
   const isDemo = !livePlayers || livePlayers.length === 0
+  const demoPlayers = useMemo(
+    () => (isDemo && isDev ? buildDemoScoutPlayers(allyDraft, enemyDraft) : []),
+    [isDemo, isDev, allyDraft, enemyDraft]
+  )
   const playersToDisplay = isDemo ? demoPlayers : livePlayers
 
   const allies = playersToDisplay.filter((p) => p.side === 'ally')
@@ -87,13 +91,13 @@ export function ScoutingView({
   const hasBackupApiKey = Boolean(riotSettings.apiKey.trim())
   const inActiveMatch = Boolean(lcuStatus.connected && (lcuStatus.inChampSelect || lcuStatus.inGame))
 
-  const renderPlayerCard = (player: ScoutPlayerReport) => {
+  const renderPlayerCard = (player: ScoutPlayerReport, idx: number) => {
     const champ = player.championId ? championsById[player.championId] : null
     const isEnemy = player.side === 'enemy'
 
     return (
       <div
-        key={`${player.side}-${player.role}-${player.summonerName}`}
+        key={`${player.side}-${player.role}-${player.summonerName}-${idx}`}
         className={`rounded-xl border p-3 transition ${
           isEnemy
             ? 'border-rose-500/20 bg-[#151b2e]/95 hover:border-rose-400/45'
@@ -300,7 +304,9 @@ export function ScoutingView({
               </h3>
               <span className="text-[11px] text-slate-400">{allies.length} jugadores</span>
             </div>
-            <div className="space-y-2.5">{allies.map(renderPlayerCard)}</div>
+            <div className="space-y-2.5">
+              {allies.map((player, idx) => renderPlayerCard(player, idx))}
+            </div>
           </div>
 
           {/* Enemies */}
@@ -311,7 +317,9 @@ export function ScoutingView({
               </h3>
               <span className="text-[11px] text-slate-400">{enemies.length} jugadores</span>
             </div>
-            <div className="space-y-2.5">{enemies.map(renderPlayerCard)}</div>
+            <div className="space-y-2.5">
+              {enemies.map((player, idx) => renderPlayerCard(player, idx))}
+            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,7 @@
 import {
+  Activity,
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   Database,
   HelpCircle,
@@ -17,28 +19,48 @@ import {
   Star,
   Swords,
   TrendingUp,
+  Users,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BanSuggestionsBar } from './components/BanSuggestionsBar'
 import { BuildsPanel } from './components/BuildsPanel'
-import { ChampionPickerModal } from './components/ChampionPickerModal'
-import { ChampionPoolModal } from './components/ChampionPoolModal'
 import { EnemyCountersPanel } from './components/EnemyCountersPanel'
 import { EnemyDraftBar } from './components/EnemyDraftBar'
 import { LaneStrategyCard } from './components/LaneStrategyCard'
 import { LiveBuildAdvisorCard } from './components/LiveBuildAdvisorCard'
-import { OnboardingModal } from './components/OnboardingModal'
 import { OverlayHud } from './components/OverlayHud'
 import { RecommendationsPanel } from './components/RecommendationsPanel'
 import { RunesPanel } from './components/RunesPanel'
-import { ScoutingView } from './components/ScoutingView'
-import { SettingsModal } from './components/SettingsModal'
 import { TeamCompPanel } from './components/TeamCompPanel'
-import { TierListView } from './components/TierListView'
 import { UpdateBanner } from './components/UpdateBanner'
+
+const TierListView = lazy(() =>
+  import('./components/TierListView').then((m) => ({ default: m.TierListView }))
+)
+const ScoutingView = lazy(() =>
+  import('./components/ScoutingView').then((m) => ({ default: m.ScoutingView }))
+)
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+)
+const ChampionPickerModal = lazy(() =>
+  import('./components/ChampionPickerModal').then((m) => ({
+    default: m.ChampionPickerModal,
+  }))
+)
+const ChampionPoolModal = lazy(() =>
+  import('./components/ChampionPoolModal').then((m) => ({
+    default: m.ChampionPoolModal,
+  }))
+)
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({
+    default: m.OnboardingModal,
+  }))
+)
 import { ROLE_LABELS, ROLES, SAMPLE_ENEMY_DRAFTS } from './data/constants'
 import { createFallbackAssets, loadDataDragonAssets } from './services/ddragon'
 import {
@@ -84,6 +106,7 @@ import {
 const IS_DEV = import.meta.env.DEV
 
 type ActiveTab = 'draft' | 'tierlist' | 'scouting'
+type DraftLowerTab = 'plan-build' | 'live' | 'comp'
 
 interface ToastState {
   message: string
@@ -195,6 +218,7 @@ export function App() {
   const [poolModalOpen, setPoolModalOpen] = useState(false)
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('draft')
+  const [draftLowerTab, setDraftLowerTab] = useState<DraftLowerTab>('plan-build')
   const [userRole, setUserRole] = useState<Role>('mid')
   const [enemyDraft, setEnemyDraft] = useState<EnemyDraft>(INITIAL_ENEMY_DRAFT)
   const [allyTeammates, setAllyTeammates] = useState<TeamDraft>(INITIAL_ALLY_DRAFT)
@@ -213,6 +237,16 @@ export function App() {
   const lastAutoImportedBuildKeyRef = useRef<string>('')
   const wasInMatchRef = useRef(false)
   const lastScoutTriggerKeyRef = useRef<string>('')
+  const overlayScaleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (overlayScaleTimerRef.current !== null) {
+        clearTimeout(overlayScaleTimerRef.current)
+        overlayScaleTimerRef.current = null
+      }
+    }
+  }, [])
 
   const showToast = useCallback(
     (message: string, variant: ToastState['variant'] = 'success') => {
@@ -450,13 +484,16 @@ export function App() {
   }, [riotSettings.apiKey, riotSettings.region, lcuSession, assets.championsByKey, showToast])
 
   // Auto-trigger LCU Scouting whenever Champ Select or Loading/In-Game players update!
+  const scoutAllyCount = lcuSession?.allies.length ?? 0
+  const scoutEnemyKeySig = lcuSession?.enemies.map((e) => e.championId).join(',') ?? ''
+
   useEffect(() => {
     if (!isDesktop || !lcuStatus.connected) return
     const inMatch = lcuStatus.inChampSelect || lcuStatus.inGame
     if (!inMatch) {
       if (lastScoutTriggerKeyRef.current !== '') {
-        lastScoutTriggerKeyRef.current = ''
         const timer = setTimeout(() => {
+          lastScoutTriggerKeyRef.current = ''
           setLiveScoutPlayers(null)
           setScoutSource('demo')
         }, 0)
@@ -465,15 +502,24 @@ export function App() {
       return
     }
 
-    const triggerKey = `${lcuStatus.phase}:${lcuSession?.allies.length ?? 0}:${lcuSession?.enemies.map((e) => e.championId).join(',') ?? ''}`
+    const triggerKey = `${lcuStatus.phase}:${scoutAllyCount}:${scoutEnemyKeySig}`
     if (triggerKey === lastScoutTriggerKeyRef.current) return
-    lastScoutTriggerKeyRef.current = triggerKey
 
     const timer = setTimeout(() => {
+      lastScoutTriggerKeyRef.current = triggerKey
       void runLcuAutoScout()
     }, 300)
     return () => clearTimeout(timer)
-  }, [isDesktop, lcuStatus, lcuSession, runLcuAutoScout])
+  }, [
+    isDesktop,
+    lcuStatus.connected,
+    lcuStatus.inChampSelect,
+    lcuStatus.inGame,
+    lcuStatus.phase,
+    scoutAllyCount,
+    scoutEnemyKeySig,
+    runLcuAutoScout,
+  ])
 
   const currentRolePoolIds = useMemo(
     () => championPool[userRole] ?? [],
@@ -614,6 +660,7 @@ export function App() {
   }, [lcuSession, assets, autoSyncEnabled, applyLiveSession])
 
   const handleStartOrCycleSimulation = () => {
+    setDraftLowerTab('live')
     if (!simLiveEnabled) {
       setSimLiveEnabled(true)
       setSimScenarioIndex(0)
@@ -697,7 +744,13 @@ export function App() {
 
   const handlePreviewOverlayScale = useCallback((scale: number) => {
     setOverlayState((prev) => ({ ...prev, scale }))
-    window.hextechElectron?.setOverlayScale?.(scale).catch(() => {})
+    if (overlayScaleTimerRef.current !== null) {
+      clearTimeout(overlayScaleTimerRef.current)
+    }
+    overlayScaleTimerRef.current = setTimeout(() => {
+      overlayScaleTimerRef.current = null
+      window.hextechElectron?.setOverlayScale?.(scale).catch(() => {})
+    }, 60)
   }, [])
 
   const handleToggleAutoAccept = async () => {
@@ -993,10 +1046,19 @@ export function App() {
             liveChampion,
             effectiveLiveGame,
             assets,
-            liveChampion.id === activeChampion.id ? activeChampionMeta : null
+            liveChampion.id === activeChampion.id ? activeChampionMeta : null,
+            { enemyDraft, laneOpponent }
           )
         : null,
-    [effectiveLiveGame, liveChampion, assets, activeChampion.id, activeChampionMeta]
+    [
+      effectiveLiveGame,
+      liveChampion,
+      assets,
+      activeChampion.id,
+      activeChampionMeta,
+      enemyDraft,
+      laneOpponent,
+    ]
   )
 
   const banSuggestions = useMemo(
@@ -1016,13 +1078,15 @@ export function App() {
     [fullAllyDraft, enemyDraft, assets.championsById]
   )
 
-  const firstThreeLevels = useMemo(
+  const skillGuide = useMemo(
     () =>
-      laneStrategy?.skillGuide.firstThreeLevels ??
-      buildSkillGuide(activeChampion, laneOpponent, activeChampionMeta)
-        .firstThreeLevels,
+      laneStrategy?.skillGuide ??
+      buildSkillGuide(activeChampion, laneOpponent, activeChampionMeta),
     [laneStrategy, activeChampion, laneOpponent, activeChampionMeta]
   )
+
+  const firstThreeLevels = skillGuide.firstThreeLevels
+  const skillMaxOrder = skillGuide.maxOrder
 
   // Build Overlay Data Snapshot (focused 2-block HUD + live owned items filter)
   const overlaySnapshot: OverlayDataSnapshot = useMemo(
@@ -1045,6 +1109,7 @@ export function App() {
         : null,
       strategy: laneStrategy,
       firstThreeLevels,
+      skillMaxOrder,
       build: activeBuild,
       liveGame:
         effectiveLiveGame && liveBuildAdvice
@@ -1068,6 +1133,7 @@ export function App() {
       laneOpponent,
       laneStrategy,
       firstThreeLevels,
+      skillMaxOrder,
       activeBuild,
       effectiveLiveGame,
       liveBuildAdvice,
@@ -1079,9 +1145,14 @@ export function App() {
   }, [overlaySnapshot])
 
   // Auto-import recommended Item Set to LoL client as soon as everyone locks in their champion
+  const inActiveMatch = Boolean(lcuSession?.inChampSelect || lcuSession?.inGame)
+  const allLockedIn = Boolean(lcuSession?.allLockedIn)
+  const localChampKey = lcuSession?.localChampionId ?? null
+  const enemySignature = Object.values(enemyDraft).filter(Boolean).sort().join(',')
+  const metaTag = activeChampionMeta ? 'meta' : 'base'
+
   useEffect(() => {
     const api = window.hextechElectron
-    const inActiveMatch = Boolean(lcuSession?.inChampSelect || lcuSession?.inGame)
     if (!inActiveMatch) {
       lastAutoImportedBuildKeyRef.current = ''
       return
@@ -1092,27 +1163,25 @@ export function App() {
       !api?.importItemSet ||
       !lcuStatus.connected ||
       !riotSettings.autoImportBuild ||
-      !lcuSession?.allLockedIn ||
-      !lcuSession.localChampionId ||
+      !allLockedIn ||
+      !localChampKey ||
       !activeChampion ||
-      lcuSession.localChampionId !== activeChampion.numericKey
+      localChampKey !== activeChampion.numericKey
     ) {
       return
     }
 
-    const enemySignature = Object.values(enemyDraft).filter(Boolean).sort().join(',')
-    const metaTag = activeChampionMeta ? 'meta' : 'base'
     const importKey = `${activeChampion.id}:${userRole}:${enemySignature}:${metaTag}`
     if (lastAutoImportedBuildKeyRef.current === importKey) return
 
     const timer = setTimeout(() => {
       if (lastAutoImportedBuildKeyRef.current === importKey) return
-      lastAutoImportedBuildKeyRef.current = importKey
       const payload = buildLcuItemSetPayload(activeChampion, activeBuild)
       api
         .importItemSet(payload)
         .then((res) => {
           if (res.ok) {
+            lastAutoImportedBuildKeyRef.current = importKey
             showToast(
               `¡Todos los campeones fijados! Build recomendada de ${activeChampion.name} importada automáticamente a LoL.`,
               'success'
@@ -1126,12 +1195,14 @@ export function App() {
   }, [
     isDesktop,
     lcuStatus.connected,
-    lcuSession,
+    inActiveMatch,
+    allLockedIn,
+    localChampKey,
     riotSettings.autoImportBuild,
     activeChampion,
     activeBuild,
-    activeChampionMeta,
-    enemyDraft,
+    enemySignature,
+    metaTag,
     userRole,
     showToast,
   ])
@@ -1150,10 +1221,10 @@ export function App() {
       {/* Top Gaming Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0b111e]/92 backdrop-blur-md">
         <div
-          className={`mx-auto flex flex-wrap items-center justify-between gap-2.5 transition-all ${
+          className={`mx-auto flex flex-wrap items-center justify-between gap-2 transition-all ${
             compactMode
-              ? 'max-w-[480px] px-3 py-2.5'
-              : 'max-w-[1440px] px-4 py-3 sm:px-6'
+              ? 'max-w-[480px] px-3 py-2'
+              : 'max-w-[1440px] px-4 py-2 sm:px-5'
           }`}
         >
           {/* Brand with Official HextechDraft Logo */}
@@ -1183,8 +1254,13 @@ export function App() {
           </div>
 
           {/* Main Navigation Tabs */}
-          <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-[#0f1729] p-1">
+          <nav
+            role="tablist"
+            className="flex items-center gap-1 rounded-xl border border-slate-800 bg-[#0f1729] p-1"
+          >
             <button
+              role="tab"
+              aria-selected={activeTab === 'draft'}
               onClick={() => setActiveTab('draft')}
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'draft'
@@ -1196,6 +1272,8 @@ export function App() {
               Draft
             </button>
             <button
+              role="tab"
+              aria-selected={activeTab === 'tierlist'}
               onClick={() => setActiveTab('tierlist')}
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'tierlist'
@@ -1207,6 +1285,8 @@ export function App() {
               Tier List
             </button>
             <button
+              role="tab"
+              aria-selected={activeTab === 'scouting'}
               onClick={() => setActiveTab('scouting')}
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'scouting'
@@ -1470,8 +1550,8 @@ export function App() {
       <main
         className={`mx-auto transition-all ${
           compactMode
-            ? 'max-w-[480px] space-y-3.5 px-3 py-3.5'
-            : 'max-w-[1440px] space-y-5 px-4 py-5 sm:px-6'
+            ? 'max-w-[480px] space-y-3 px-3 py-3'
+            : 'max-w-[1440px] space-y-3 px-4 py-3 sm:px-5'
         }`}
       >
         {/* Discrete Auto-Update Notification Banner */}
@@ -1638,75 +1718,170 @@ export function App() {
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-                <div className="space-y-5 xl:col-span-8">
-                  <LaneStrategyCard
-                    myChampion={activeChampion}
-                    laneOpponent={laneOpponent}
-                    userRole={userRole}
-                    strategy={laneStrategy}
-                    liveMeta={activeChampionMeta}
-                  />
+              <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
+                {/* Left / Center Bento Area */}
+                <div className="space-y-3 xl:col-span-8">
+                  {/* Row 1: Top Picks + Counters side by side */}
+                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                    <RecommendationsPanel
+                      userRole={userRole}
+                      recommendations={recommendations}
+                      runesById={assets.runesById}
+                      selectedChampionId={activeChampion.id}
+                      poolCountForRole={currentRolePoolIds.length}
+                      prioritizePool={prioritizePool}
+                      onTogglePrioritizePool={() => setPrioritizePool((v) => !v)}
+                      onOpenPoolModal={() => setPoolModalOpen(true)}
+                      onSelectChampion={setSelectedChampionId}
+                      pickedEnemyCount={pickedEnemyIds.length}
+                    />
 
-                  <LiveBuildAdvisorCard
-                    myChampion={liveChampion}
-                    liveGame={effectiveLiveGame}
-                    advice={liveBuildAdvice}
-                    simScenarioIndex={simScenarioIndex}
-                    onStartOrCycleSimulation={handleStartOrCycleSimulation}
-                    onStopSimulation={handleStopSimulation}
-                  />
+                    <EnemyCountersPanel
+                      inspectedEnemyId={inspectedEnemyId}
+                      selectedChampionId={activeChampion.id}
+                      championsById={assets.championsById}
+                      onInspectEnemy={setInspectedEnemyId}
+                      onSelectCounterAsPick={(champId) => {
+                        setSelectedChampionId(champId)
+                        showToast(
+                          `Runas cargadas para ${assets.championsById[champId]?.name ?? champId}.`,
+                          'info'
+                        )
+                      }}
+                    />
+                  </div>
 
-                  <BuildsPanel
-                    champion={activeChampion}
-                    enemyDraft={enemyDraft}
-                    assets={assets}
-                    liveMeta={activeChampionMeta}
-                    lcuConnected={lcuStatus.connected}
-                    isDesktop={isDesktop}
-                    onNotify={showToast}
-                  />
+                  {/* Row 2: Compact Tactical Sub-Tabbed Panel */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#0d1424]/95 p-1">
+                      <div
+                        role="tablist"
+                        aria-label="Panel táctico inferior"
+                        className="flex flex-wrap items-center gap-1"
+                      >
+                        <button
+                          role="tab"
+                          aria-selected={draftLowerTab === 'plan-build'}
+                          onClick={() => setDraftLowerTab('plan-build')}
+                          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                            draftLowerTab === 'plan-build'
+                              ? 'border border-[#c8aa6e]/50 bg-[#c8aa6e]/15 text-[#f0e6d2]'
+                              : 'border border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                          }`}
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-[#c8aa6e]" />
+                          <span>Plan y Build</span>
+                        </button>
 
-                  <TeamCompPanel
-                    allyDraft={fullAllyDraft}
-                    userRole={userRole}
-                    championsById={assets.championsById}
-                    analysis={teamCompAnalysis}
-                    onOpenAllyPicker={(role) => setPickerMode({ type: 'ally', role })}
-                    onRemoveAlly={(role) =>
-                      setAllyTeammates((prev) => ({ ...prev, [role]: null }))
-                    }
-                    onFillSampleAllies={handleFillSampleAllies}
-                  />
+                        <button
+                          role="tab"
+                          aria-selected={draftLowerTab === 'live'}
+                          onClick={() => setDraftLowerTab('live')}
+                          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                            draftLowerTab === 'live'
+                              ? 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                              : effectiveLiveGame
+                                ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                : 'border border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                          }`}
+                        >
+                          {effectiveLiveGame ? (
+                            <span className="relative flex h-2 w-2">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                            </span>
+                          ) : (
+                            <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                          )}
+                          <span>Asesor En Vivo</span>
+                        </button>
 
-                  <RecommendationsPanel
-                    userRole={userRole}
-                    recommendations={recommendations}
-                    runesById={assets.runesById}
-                    selectedChampionId={activeChampion.id}
-                    poolCountForRole={currentRolePoolIds.length}
-                    prioritizePool={prioritizePool}
-                    onTogglePrioritizePool={() => setPrioritizePool((v) => !v)}
-                    onOpenPoolModal={() => setPoolModalOpen(true)}
-                    onSelectChampion={setSelectedChampionId}
-                    pickedEnemyCount={pickedEnemyIds.length}
-                  />
+                        <button
+                          role="tab"
+                          aria-selected={draftLowerTab === 'comp'}
+                          onClick={() => setDraftLowerTab('comp')}
+                          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                            draftLowerTab === 'comp'
+                              ? 'border border-[#0ac8b9]/50 bg-[#0ac8b9]/15 text-[#7cece2]'
+                              : 'border border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                          }`}
+                        >
+                          <Users className="h-3.5 w-3.5 text-[#0ac8b9]" />
+                          <span>Comp 5v5</span>
+                          {teamCompAnalysis.alerts.length > 0 && (
+                            <span className="rounded-full bg-amber-500/25 px-1.5 py-0.2 text-[10px] font-bold text-amber-300">
+                              {teamCompAnalysis.alerts.length}
+                            </span>
+                          )}
+                        </button>
+                      </div>
 
-                  <EnemyCountersPanel
-                    inspectedEnemyId={inspectedEnemyId}
-                    selectedChampionId={activeChampion.id}
-                    championsById={assets.championsById}
-                    onInspectEnemy={setInspectedEnemyId}
-                    onSelectCounterAsPick={(champId) => {
-                      setSelectedChampionId(champId)
-                      showToast(
-                        `Runas cargadas para ${assets.championsById[champId]?.name ?? champId}.`,
-                        'info'
-                      )
-                    }}
-                  />
+                      {IS_DEV && (
+                        <div className="flex items-center gap-1.5 pr-1">
+                          {effectiveLiveGame ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              {effectiveLiveGame.isSimulated ? 'Simulación activa' : 'En vivo'}
+                            </span>
+                          ) : (
+                            <button
+                              onClick={handleStartOrCycleSimulation}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#11192a] px-2.5 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-emerald-400/50 hover:text-emerald-300"
+                            >
+                              <Play className="h-3 w-3" />
+                              <span>Simular partida en vivo</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {draftLowerTab === 'plan-build' ? (
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        <LaneStrategyCard
+                          myChampion={activeChampion}
+                          laneOpponent={laneOpponent}
+                          userRole={userRole}
+                          strategy={laneStrategy}
+                          liveMeta={activeChampionMeta}
+                        />
+
+                        <BuildsPanel
+                          champion={activeChampion}
+                          enemyDraft={enemyDraft}
+                          assets={assets}
+                          liveMeta={activeChampionMeta}
+                          lcuConnected={lcuStatus.connected}
+                          isDesktop={isDesktop}
+                          onNotify={showToast}
+                        />
+                      </div>
+                    ) : draftLowerTab === 'live' ? (
+                      <LiveBuildAdvisorCard
+                        myChampion={liveChampion}
+                        liveGame={effectiveLiveGame}
+                        advice={liveBuildAdvice}
+                        simScenarioIndex={simScenarioIndex}
+                        onStartOrCycleSimulation={handleStartOrCycleSimulation}
+                        onStopSimulation={handleStopSimulation}
+                      />
+                    ) : (
+                      <TeamCompPanel
+                        allyDraft={fullAllyDraft}
+                        userRole={userRole}
+                        championsById={assets.championsById}
+                        analysis={teamCompAnalysis}
+                        onOpenAllyPicker={(role) => setPickerMode({ type: 'ally', role })}
+                        onRemoveAlly={(role) =>
+                          setAllyTeammates((prev) => ({ ...prev, [role]: null }))
+                        }
+                        onFillSampleAllies={handleFillSampleAllies}
+                      />
+                    )}
+                  </div>
                 </div>
 
+                {/* Right Sticky Runes Column */}
                 <div className="xl:col-span-4">
                   <RunesPanel
                     champion={activeChampion}
@@ -1726,20 +1901,29 @@ export function App() {
             )}
           </>
         ) : activeTab === 'tierlist' ? (
-          <TierListView
-            champions={assets.champions}
-            championsById={assets.championsById}
-            patchVersion={assets.version}
-            onOpenInDraft={(championId, role) => {
-              setUserRole(role)
-              setSelectedChampionId(championId)
-              setActiveTab('draft')
-              showToast(
-                `${assets.championsById[championId]?.name} cargado en ${ROLE_LABELS[role]} con sus runas óptimas.`,
-                'info'
-              )
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-16 text-xs text-slate-400">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#0ac8b9]" />
+                Cargando Tier List...
+              </div>
+            }
+          >
+            <TierListView
+              champions={assets.champions}
+              championsById={assets.championsById}
+              patchVersion={assets.version}
+              onOpenInDraft={(championId, role) => {
+                setUserRole(role)
+                setSelectedChampionId(championId)
+                setActiveTab('draft')
+                showToast(
+                  `${assets.championsById[championId]?.name} cargado en ${ROLE_LABELS[role]} con sus runas óptimas.`,
+                  'info'
+                )
+              }}
+            />
+          </Suspense>
         ) : (
           <div className="space-y-4">
             <LiveBuildAdvisorCard
@@ -1752,21 +1936,30 @@ export function App() {
               onStopSimulation={handleStopSimulation}
             />
 
-            <ScoutingView
-              allyDraft={fullAllyDraft}
-              enemyDraft={enemyDraft}
-              championsById={assets.championsById}
-              lcuStatus={lcuStatus}
-              riotSettings={riotSettings}
-              livePlayers={liveScoutPlayers}
-              scoutSource={scoutSource}
-              scoutMessage={scoutMessage}
-              scoutingLoading={scoutingLoading}
-              compactMode={compactMode}
-              onRefreshLcuScout={runLcuAutoScout}
-              onRunRiotApiFallback={runRiotApiBackupScout}
-              onOpenSettings={() => setSettingsModalOpen(true)}
-            />
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-16 text-xs text-slate-400">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#0ac8b9]" />
+                  Cargando Scouting...
+                </div>
+              }
+            >
+              <ScoutingView
+                allyDraft={fullAllyDraft}
+                enemyDraft={enemyDraft}
+                championsById={assets.championsById}
+                lcuStatus={lcuStatus}
+                riotSettings={riotSettings}
+                livePlayers={liveScoutPlayers}
+                scoutSource={scoutSource}
+                scoutMessage={scoutMessage}
+                scoutingLoading={scoutingLoading}
+                compactMode={compactMode}
+                onRefreshLcuScout={runLcuAutoScout}
+                onRunRiotApiFallback={runRiotApiBackupScout}
+                onOpenSettings={() => setSettingsModalOpen(true)}
+              />
+            </Suspense>
           </div>
         )}
       </main>
@@ -1794,99 +1987,103 @@ export function App() {
       )}
 
       {/* Champion Picker Modal */}
-      {pickerMode !== null && (
-        <ChampionPickerModal
-          key={
-            pickerMode.type === 'self'
-              ? 'self'
-              : `${pickerMode.type}-${pickerMode.role}`
-          }
-          isOpen
-          title={
-            pickerMode.type === 'enemy'
-              ? `Seleccionar Enemigo · ${ROLE_LABELS[pickerMode.role]}`
-              : pickerMode.type === 'ally'
-                ? `Seleccionar Aliado · ${ROLE_LABELS[pickerMode.role]}`
-                : 'Elegir Tu Campeón'
-          }
-          subtitle={
-            pickerMode.type === 'enemy'
-              ? 'El recomendador, la build situacional y los counters se actualizarán al instante.'
-              : pickerMode.type === 'ally'
-                ? 'Actualiza el análisis de composición 5v5 (AD/AP, CC y Frontline).'
-                : 'Carga su plan de línea, build situacional y páginas de runas.'
-          }
-          champions={assets.champions}
-          defaultRole={pickerMode.type === 'self' ? userRole : pickerMode.role}
-          disabledChampionIds={
-            pickerMode.type === 'enemy'
-              ? pickedEnemyIds.filter((id) => id !== enemyDraft[pickerMode.role])
-              : pickerMode.type === 'ally'
-                ? Object.values(fullAllyDraft).filter(
-                    (id): id is string =>
-                      Boolean(id) && id !== fullAllyDraft[pickerMode.role]
-                  )
-                : pickedEnemyIds
-          }
-          onSelect={(championId) => {
-            if (pickerMode.type === 'enemy') {
-              handleSetEnemy(pickerMode.role, championId)
-            } else if (pickerMode.type === 'ally') {
-              setAllyTeammates((prev) => ({ ...prev, [pickerMode.role]: championId }))
-            } else {
-              setSelectedChampionId(championId)
+      <Suspense fallback={null}>
+        {pickerMode !== null && (
+          <ChampionPickerModal
+            key={
+              pickerMode.type === 'self'
+                ? 'self'
+                : `${pickerMode.type}-${pickerMode.role}`
             }
-          }}
-          onClose={() => setPickerMode(null)}
-        />
-      )}
+            isOpen
+            title={
+              pickerMode.type === 'enemy'
+                ? `Seleccionar Enemigo · ${ROLE_LABELS[pickerMode.role]}`
+                : pickerMode.type === 'ally'
+                  ? `Seleccionar Aliado · ${ROLE_LABELS[pickerMode.role]}`
+                  : 'Elegir Tu Campeón'
+            }
+            subtitle={
+              pickerMode.type === 'enemy'
+                ? 'El recomendador, la build situacional y los counters se actualizarán al instante.'
+                : pickerMode.type === 'ally'
+                  ? 'Actualiza el análisis de composición 5v5 (AD/AP, CC y Frontline).'
+                  : 'Carga su plan de línea, build situacional y páginas de runas.'
+            }
+            champions={assets.champions}
+            defaultRole={pickerMode.type === 'self' ? userRole : pickerMode.role}
+            disabledChampionIds={
+              pickerMode.type === 'enemy'
+                ? pickedEnemyIds.filter((id) => id !== enemyDraft[pickerMode.role])
+                : pickerMode.type === 'ally'
+                  ? Object.values(fullAllyDraft).filter(
+                      (id): id is string =>
+                        Boolean(id) && id !== fullAllyDraft[pickerMode.role]
+                    )
+                  : pickedEnemyIds
+            }
+            onSelect={(championId) => {
+              if (pickerMode.type === 'enemy') {
+                handleSetEnemy(pickerMode.role, championId)
+              } else if (pickerMode.type === 'ally') {
+                setAllyTeammates((prev) => ({ ...prev, [pickerMode.role]: championId }))
+              } else {
+                setSelectedChampionId(championId)
+              }
+            }}
+            onClose={() => setPickerMode(null)}
+          />
+        )}
 
-      {/* My Champion Pool Modal */}
-      {poolModalOpen && (
-        <ChampionPoolModal
-          key={`pool-${userRole}`}
-          isOpen
-          initialRole={userRole}
-          pool={championPool}
-          champions={assets.champions}
-          championsById={assets.championsById}
-          onToggleChampion={handleTogglePoolChampion}
-          onClearRole={handleClearPoolRole}
-          onClose={() => setPoolModalOpen(false)}
-        />
-      )}
+        {/* My Champion Pool Modal */}
+        {poolModalOpen && (
+          <ChampionPoolModal
+            key={`pool-${userRole}`}
+            isOpen
+            initialRole={userRole}
+            pool={championPool}
+            champions={assets.champions}
+            championsById={assets.championsById}
+            onToggleChampion={handleTogglePoolChampion}
+            onClearRole={handleClearPoolRole}
+            onClose={() => setPoolModalOpen(false)}
+          />
+        )}
 
-      {/* Settings Modal */}
-      {settingsModalOpen && (
-        <SettingsModal
-          key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}-${riotSettings.overlayScale}-${riotSettings.autoAcceptMatch}-${riotSettings.autoImportBuild}`}
-          isOpen
-          settings={riotSettings}
-          updaterState={updaterState}
-          isDesktop={isDesktop}
-          onCheckUpdates={handleCheckForUpdates}
-          onInstallUpdate={handleInstallUpdate}
-          onPreviewOverlayScale={handlePreviewOverlayScale}
-          onSave={handleSaveSettings}
-          onClose={() => setSettingsModalOpen(false)}
-        />
-      )}
+        {/* Settings Modal */}
+        {settingsModalOpen && (
+          <SettingsModal
+            key={`settings-${riotSettings.region}-${riotSettings.overlayShortcut}-${riotSettings.overlayScale}-${riotSettings.autoAcceptMatch}-${riotSettings.autoImportBuild}`}
+            isOpen
+            settings={riotSettings}
+            updaterState={updaterState}
+            isDesktop={isDesktop}
+            onCheckUpdates={handleCheckForUpdates}
+            onInstallUpdate={handleInstallUpdate}
+            onPreviewOverlayScale={handlePreviewOverlayScale}
+            onSave={handleSaveSettings}
+            onClose={() => setSettingsModalOpen(false)}
+          />
+        )}
 
-      {/* Welcome Onboarding Modal */}
-      {onboardingOpen && (
-        <OnboardingModal
-          isOpen
-          overlayShortcut={overlayState.shortcut}
-          onClose={() => {
-            markOnboardingSeen()
-            setOnboardingOpen(false)
-          }}
-        />
-      )}
+        {/* Welcome Onboarding Modal */}
+        {onboardingOpen && (
+          <OnboardingModal
+            isOpen
+            overlayShortcut={overlayState.shortcut}
+            onClose={() => {
+              markOnboardingSeen()
+              setOnboardingOpen(false)
+            }}
+          />
+        )}
+      </Suspense>
 
       {/* Toast Notification */}
       {toast && (
         <div
+          role={toast.variant === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
           className={`fixed right-5 bottom-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl shadow-black/70 backdrop-blur-md ${
             toast.variant === 'error'
               ? 'border-rose-500/50 bg-[#23101a]/95 text-rose-100'

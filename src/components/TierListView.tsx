@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Search, Sparkles, TrendingUp } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { RIOT_TAG_LABELS, ROLE_LABELS, ROLES, TIER_STYLES } from '../data/constants'
 import type { Champion, Role, Tier } from '../types/lol'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -30,6 +30,7 @@ export function TierListView({
   const [roleFilter, setRoleFilter] = useState<Role | 'all'>('all')
   const [tierFilter, setTierFilter] = useState<Tier | 'all'>('all')
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
   const [sortKey, setSortKey] = useState<SortKey>('winRate')
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
 
@@ -43,7 +44,7 @@ export function TierListView({
   }
 
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     return champions
       .filter((c) => {
         const matchesRole = roleFilter === 'all' || c.roles.includes(roleFilter)
@@ -82,7 +83,7 @@ export function TierListView({
         }
         return sortDir === 'desc' ? -cmp : cmp
       })
-  }, [champions, roleFilter, tierFilter, query, sortKey, sortDir])
+  }, [champions, roleFilter, tierFilter, deferredQuery, sortKey, sortDir])
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />

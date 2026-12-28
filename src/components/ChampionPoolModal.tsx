@@ -1,5 +1,5 @@
 import { Search, Star, Trash2, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { ROLE_LABELS, ROLES, TIER_STYLES } from '../data/constants'
 import type { Champion, ChampionPool, Role } from '../types/lol'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -28,6 +28,7 @@ export function ChampionPoolModal({
 }: ChampionPoolModalProps) {
   const [activeRole, setActiveRole] = useState<Role>(initialRole)
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
   const [showAllRoles, setShowAllRoles] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -48,7 +49,7 @@ export function ChampionPoolModal({
   const currentPoolSet = useMemo(() => new Set(currentRolePool), [currentRolePool])
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     return champions
       .filter((champ) => {
         if (!showAllRoles && !champ.roles.includes(activeRole)) return false
@@ -64,7 +65,7 @@ export function ChampionPoolModal({
         if (aIn !== bIn) return bIn - aIn
         return b.winRate - a.winRate
       })
-  }, [champions, activeRole, showAllRoles, query, currentPoolSet])
+  }, [champions, activeRole, showAllRoles, deferredQuery, currentPoolSet])
 
   if (!isOpen) return null
 
@@ -74,6 +75,8 @@ export function ChampionPoolModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#c8aa6e]/40 bg-[#0f1626] shadow-2xl shadow-black/80"
         onClick={(e) => e.stopPropagation()}
       >
@@ -186,6 +189,7 @@ export function ChampionPoolModal({
                 <button
                   onClick={() => setQuery('')}
                   className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label="Limpiar búsqueda"
                 >
                   <X className="h-4 w-4" />
                 </button>

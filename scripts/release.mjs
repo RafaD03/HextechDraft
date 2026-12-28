@@ -28,6 +28,25 @@ const tag = `v${version}`
 
 console.log(`\n=== Preparando Release ${tag} de HextechDraft ===`)
 
+// 0. Ensure working tree has no unrelated dirty changes (only package.json / package-lock.json allowed)
+const preStatusOut = execSync('git status --porcelain', { cwd: rootDir, encoding: 'utf8' }).trim()
+if (preStatusOut) {
+  const allowedFiles = new Set(['package.json', 'package-lock.json'])
+  const dirtyLines = preStatusOut
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const unrelated = dirtyLines.filter((line) => {
+    const filePart = line.replace(/^[A-Z?]{1,2}\s+/, '').trim()
+    return !allowedFiles.has(filePart)
+  })
+  if (unrelated.length > 0) {
+    throw new Error(
+      `Hay cambios sin confirmar ajenos a la release:\n${unrelated.join('\n')}`
+    )
+  }
+}
+
 // 1. Verify GitHub CLI auth
 runFile('gh', ['auth', 'status'])
 
@@ -50,10 +69,10 @@ if (fs.existsSync(blockmapFile)) {
   uploadAssets.push(blockmapFile)
 }
 
-// 3. Commit & push version bump if working tree has changes
+// 3. Commit & push version bump if package.json / package-lock.json changed
 const statusOut = execSync('git status --porcelain', { cwd: rootDir, encoding: 'utf8' }).trim()
 if (statusOut) {
-  run('git add -A')
+  run('git add package.json package-lock.json')
   runFile('git', ['commit', '-m', `chore(release): ${tag}`])
   run('git push origin main')
 }

@@ -111,15 +111,28 @@ function httpsGetJson(urlPath) {
   })
 }
 
-function getCacheFilePath(baseDir, patchVersion, fileName) {
-  const safePatch = String(patchVersion || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_')
-  return path.join(baseDir, 'meta-cache', safePatch, fileName)
+function sanitizePatchVersion(patchVersion) {
+  const raw = typeof patchVersion === 'string' ? patchVersion.trim() : ''
+  if (raw === 'latest' || /^\d+\.\d+(\.\d+)?$/.test(raw)) {
+    return raw
+  }
+  return 'latest'
 }
 
-function readCache(filePath) {
+function getCacheFilePath(baseDir, patchVersion, fileName) {
+  const cacheRoot = path.resolve(baseDir, 'meta-cache')
+  const safePatch = sanitizePatchVersion(patchVersion)
+  const targetFile = path.resolve(cacheRoot, safePatch, fileName)
+  if (!targetFile.startsWith(cacheRoot + path.sep)) {
+    throw new Error('Ruta de caché inválida')
+  }
+  return targetFile
+}
+
+async function readCache(filePath) {
   try {
-    if (!fs.existsSync(filePath)) return null
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    const raw = await fs.promises.readFile(filePath, 'utf8')
+    const parsed = JSON.parse(raw)
     if (!parsed || !parsed.cachedAt || !parsed.data) return null
     if (Date.now() - parsed.cachedAt > CACHE_TTL_MS) return null
     return parsed.data
@@ -128,14 +141,17 @@ function readCache(filePath) {
   }
 }
 
-function writeCache(filePath, data) {
+async function writeCache(filePath, data) {
   try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true })
-    fs.writeFileSync(
-      filePath,
+    const dir = path.dirname(filePath)
+    await fs.promises.mkdir(dir, { recursive: true })
+    const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`
+    await fs.promises.writeFile(
+      tmpFile,
       JSON.stringify({ cachedAt: Date.now(), data }),
       'utf8'
     )
+    await fs.promises.rename(tmpFile, filePath)
   } catch {
     // Ignore disk write issues
   }
@@ -143,6 +159,7 @@ function writeCache(filePath, data) {
 
 function parseTierListPayload(rawData, patchVersion) {
   const list = Array.isArray(rawData?.data) ? rawData.data : []
+  if (list.length === 0) return null
   const byChampionKey = {}
 
   for (const item of list) {
@@ -167,9 +184,10 @@ function parseTierListPayload(rawData, patchVersion) {
             .filter((c) => c && Number(c.champion_id) > 0 && Number(c.play) >= 15)
             .slice(0, 3)
             .map((c) => {
-              const play = Number(c.play)
-              const champWins = Number(c.win)
-              const counterWinRate = Number((((play - champWins) / play) * 100).toFixed(1))
+              const play = Number(c.play) || 0
+              const champWins = Number(c.win) || 0
+              const counterWinRate =
+                play > 0 ? Number((((play - champWins) / play) * 100).toFixed(1)) : 50
               const delta = Number(Math.max(0.5, counterWinRate - 50).toFixed(1))
               return {
                 championKey: Number(c.champion_id),
@@ -210,6 +228,8 @@ function parseTierListPayload(rawData, patchVersion) {
       byRole: Object.fromEntries(roleEntries.map((r) => [r.role, r])),
     }
   }
+
+  if (Object.keys(byChampionKey).length === 0) return null
 
   return {
     source: 'op.gg',
@@ -393,9 +413,10 @@ function parseChampionMetaPayload(rawData, championKey, role, patchVersion) {
     .filter((c) => c && Number(c.champion_id) > 0 && Number(c.play) >= 10)
     .slice(0, 3)
     .map((c) => {
-      const play = Number(c.play)
-      const champWins = Number(c.win)
-      const counterWinRate = Number((((play - champWins) / play) * 100).toFixed(1))
+      const play = Number(c.play) || 0
+      const champWins = Number(c.win) || 0
+      const counterWinRate =
+        play > 0 ? Number((((play - champWins) / play) * 100).toFixed(1)) : 50
       const delta = Number(Math.max(0.5, counterWinRate - 50).toFixed(1))
       return {
         championKey: Number(c.champion_id),
@@ -429,58 +450,95 @@ class MetaService {
     this.cacheBaseDir = cacheBaseDir
     this.memTierList = new Map()
     this.memChampions = new Map()
+    this.inFlight = new Map()
+  }
+
+  _getFreshMem(map, key) {
+    const entry = map.get(key)
+    if (!entry) return null
+    if (Date.now() - entry.cachedAt > CACHE_TTL_MS) {
+      map.delete(key)
+      return null
+    }
+    return entry.data
   }
 
   async getTierList(patchVersion) {
-    const key = String(patchVersion || 'latest')
-    if (this.memTierList.has(key)) {
-      return this.memTierList.get(key)
+    const key = sanitizePatchVersion(patchVersion)
+    const memHit = this._getFreshMem(this.memTierList, key)
+    if (memHit) return memHit
+
+    const flightKey = `tierlist:${key}`
+    if (this.inFlight.has(flightKey)) {
+      return this.inFlight.get(flightKey)
     }
 
-    const cacheFile = getCacheFilePath(this.cacheBaseDir, key, 'tierlist.json')
-    const cached = readCache(cacheFile)
-    if (cached) {
-      this.memTierList.set(key, cached)
-      return cached
-    }
+    const promise = (async () => {
+      const cacheFile = getCacheFilePath(this.cacheBaseDir, key, 'tierlist.json')
+      const cached = await readCache(cacheFile)
+      if (cached && cached.byChampionKey && Object.keys(cached.byChampionKey).length > 0) {
+        this.memTierList.set(key, { cachedAt: Date.now(), data: cached })
+        return cached
+      }
 
-    const raw = await httpsGetJson('/api/global/champions/ranked?tier=emerald_plus')
-    const parsed = parseTierListPayload(raw, key)
-    writeCache(cacheFile, parsed)
-    this.memTierList.set(key, parsed)
-    return parsed
+      const raw = await httpsGetJson('/api/global/champions/ranked?tier=emerald_plus')
+      const parsed = parseTierListPayload(raw, key)
+      if (parsed) {
+        await writeCache(cacheFile, parsed)
+        this.memTierList.set(key, { cachedAt: Date.now(), data: parsed })
+      }
+      return parsed
+    })().finally(() => {
+      this.inFlight.delete(flightKey)
+    })
+
+    this.inFlight.set(flightKey, promise)
+    return promise
   }
 
   async getChampionMeta(championKey, role, patchVersion) {
     const numKey = Number(championKey)
-    const opggRole = ROLE_TO_OPGG[role] || 'top'
-    const patch = String(patchVersion || 'latest')
+    if (!Number.isInteger(numKey) || numKey <= 0) return null
+    const opggRole = ROLE_TO_OPGG[role]
+    if (!opggRole) return null
+
+    const patch = sanitizePatchVersion(patchVersion)
     const memKey = `${patch}:${numKey}:${opggRole}`
+    const memHit = this._getFreshMem(this.memChampions, memKey)
+    if (memHit) return memHit
 
-    if (this.memChampions.has(memKey)) {
-      return this.memChampions.get(memKey)
+    const flightKey = `champ:${memKey}`
+    if (this.inFlight.has(flightKey)) {
+      return this.inFlight.get(flightKey)
     }
 
-    const cacheFile = getCacheFilePath(
-      this.cacheBaseDir,
-      patch,
-      `champ_${numKey}_${opggRole}.json`
-    )
-    const cached = readCache(cacheFile)
-    if (cached) {
-      this.memChampions.set(memKey, cached)
-      return cached
-    }
+    const promise = (async () => {
+      const cacheFile = getCacheFilePath(
+        this.cacheBaseDir,
+        patch,
+        `champ_${numKey}_${opggRole}.json`
+      )
+      const cached = await readCache(cacheFile)
+      if (cached) {
+        this.memChampions.set(memKey, { cachedAt: Date.now(), data: cached })
+        return cached
+      }
 
-    const raw = await httpsGetJson(
-      `/api/global/champions/ranked/${numKey}/${opggRole}?tier=emerald_plus`
-    )
-    const parsed = parseChampionMetaPayload(raw, numKey, opggRole, patch)
-    if (parsed) {
-      writeCache(cacheFile, parsed)
-      this.memChampions.set(memKey, parsed)
-    }
-    return parsed
+      const raw = await httpsGetJson(
+        `/api/global/champions/ranked/${numKey}/${opggRole}?tier=emerald_plus`
+      )
+      const parsed = parseChampionMetaPayload(raw, numKey, opggRole, patch)
+      if (parsed) {
+        await writeCache(cacheFile, parsed)
+        this.memChampions.set(memKey, { cachedAt: Date.now(), data: parsed })
+      }
+      return parsed
+    })().finally(() => {
+      this.inFlight.delete(flightKey)
+    })
+
+    this.inFlight.set(flightKey, promise)
+    return promise
   }
 }
 

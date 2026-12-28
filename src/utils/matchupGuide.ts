@@ -327,9 +327,9 @@ export function buildRuneVariants(
     secondaryRuneIds: opt.secondaryRuneIds,
     shardIds: opt.shardIds,
     shards: [
-      STAT_SHARDS[opt.shardIds[0]].name,
-      STAT_SHARDS[opt.shardIds[1]].name,
-      STAT_SHARDS[opt.shardIds[2]].name,
+      STAT_SHARDS[opt.shardIds[0]]?.name ?? opt.shardIds[0],
+      STAT_SHARDS[opt.shardIds[1]]?.name ?? opt.shardIds[1],
+      STAT_SHARDS[opt.shardIds[2]]?.name ?? opt.shardIds[2],
     ],
     summonerSpellIds: realSpells,
     skillOrder: realSkillStr,
@@ -344,10 +344,11 @@ export function buildRuneVariants(
     : { ...champion.runes, skillOrder: realSkillStr, summonerSpellIds: realSpells }
 
   const isFighter = champion.riotTags.includes('Fighter')
-  const isMage = !isFighter && (champion.riotTags.includes('Mage') || champion.damageType === 'AP')
+  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
+  const isMage =
+    !isTank && (champion.damageType === 'AP' || (!isFighter && champion.riotTags.includes('Mage')))
   const isMarksman = champion.riotTags.includes('Marksman')
   const isSupport = champion.primaryRole === 'support'
-  const isTank = !isFighter && (champion.damageType === 'Tanque' || champion.riotTags[0] === 'Tank')
   const isJungle = champion.primaryRole === 'jungle'
 
   // Variant 1: Real Meta #1 / Standard

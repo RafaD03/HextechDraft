@@ -9,14 +9,38 @@ import {
   ShoppingBag,
   Sparkles,
   Square,
+  Swords,
+  Users,
 } from 'lucide-react'
 import type {
   Champion,
   LiveBuildAdvice,
+  LiveGamePhase,
   LiveGameSnapshot,
+  LiveMomentumState,
   NextItemSuggestion,
 } from '../types/lol'
 import { LIVE_SIMULATION_SCENARIOS } from '../utils/liveBuildAdvisor'
+
+function getPhasePillClass(phase: LiveGamePhase): string {
+  if (phase === 'early') {
+    return 'border-cyan-500/40 bg-cyan-500/12 text-cyan-200'
+  }
+  if (phase === 'late') {
+    return 'border-violet-500/45 bg-violet-500/15 text-violet-200'
+  }
+  return 'border-[#c8aa6e]/45 bg-[#c8aa6e]/12 text-[#f0e6d2]'
+}
+
+function getMomentumPillClass(state: LiveMomentumState): string {
+  if (state === 'ahead') {
+    return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+  }
+  if (state === 'behind') {
+    return 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+  }
+  return 'border-slate-700 bg-slate-800/80 text-slate-300'
+}
 
 interface LiveBuildAdvisorCardProps {
   myChampion: Champion
@@ -265,6 +289,36 @@ export function LiveBuildAdvisorCard({
           )}
         </div>
       </div>
+
+      {/* Context Pills: Phase / Lane Momentum / Team Momentum */}
+      {advice.context && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${getPhasePillClass(
+              advice.context.phase
+            )}`}
+          >
+            <Clock className="h-3 w-3 shrink-0" />
+            {advice.context.phaseLabel}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${getMomentumPillClass(
+              advice.context.laneStatus
+            )}`}
+          >
+            <Swords className="h-3 w-3 shrink-0" />
+            {advice.context.laneLabel}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${getMomentumPillClass(
+              advice.context.teamStatus
+            )}`}
+          >
+            <Users className="h-3 w-3 shrink-0" />
+            {advice.context.teamLabel}
+          </span>
+        </div>
+      )}
 
       {/* Detected Real Threats */}
       {advice.threats.length > 0 && (

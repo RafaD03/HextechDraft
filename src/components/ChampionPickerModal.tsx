@@ -1,5 +1,5 @@
 import { Search, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { RIOT_TAG_LABELS, ROLE_LABELS, ROLES, TIER_STYLES } from '../data/constants'
 import type { Champion, Role } from '../types/lol'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -27,6 +27,7 @@ export function ChampionPickerModal({
   onClose,
 }: ChampionPickerModalProps) {
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
   const [roleFilter, setRoleFilter] = useState<Role | 'all'>(defaultRole)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -44,7 +45,7 @@ export function ChampionPickerModal({
   }, [isOpen, onClose])
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     return champions
       .filter((champ) => {
         const matchesRole = roleFilter === 'all' || champ.roles.includes(roleFilter)
@@ -69,7 +70,7 @@ export function ChampionPickerModal({
         }
         return b.winRate - a.winRate
       })
-  }, [champions, query, roleFilter])
+  }, [champions, deferredQuery, roleFilter])
 
   if (!isOpen) return null
 
@@ -79,6 +80,8 @@ export function ChampionPickerModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#c8aa6e]/30 bg-[#0f1626] shadow-2xl shadow-black/80"
         onClick={(e) => e.stopPropagation()}
       >
@@ -115,6 +118,7 @@ export function ChampionPickerModal({
               <button
                 onClick={() => setQuery('')}
                 className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-white"
+                aria-label="Limpiar búsqueda"
               >
                 <X className="h-4 w-4" />
               </button>

@@ -184,9 +184,24 @@ export interface LiveGameSnapshot {
     kills: number
     deaths: number
     assists: number
+    creepScore: number
     items: LiveItemEntry[]
   }
+  allies: LiveEnemyPlayer[]
   enemies: LiveEnemyPlayer[]
+}
+
+export type LiveGamePhase = 'early' | 'mid' | 'late'
+export type LiveMomentumState = 'ahead' | 'even' | 'behind'
+
+export interface LiveGameContextSummary {
+  phase: LiveGamePhase
+  phaseLabel: string
+  laneStatus: LiveMomentumState
+  laneLabel: string
+  teamStatus: LiveMomentumState
+  teamLabel: string
+  laneOpponentName: string | null
 }
 
 export interface NextItemSuggestion {
@@ -200,6 +215,7 @@ export interface NextItemSuggestion {
 export interface LiveBuildAdvice {
   primary: NextItemSuggestion
   alternative: NextItemSuggestion
+  context: LiveGameContextSummary
   threats: {
     id: string
     severity: 'danger' | 'warning' | 'info'
@@ -422,6 +438,7 @@ export interface OverlayDataSnapshot {
   } | null
   strategy: LaneStrategy | null
   firstThreeLevels: ['Q' | 'W' | 'E', 'Q' | 'W' | 'E', 'Q' | 'W' | 'E']
+  skillMaxOrder: ('R' | 'Q' | 'W' | 'E')[]
   build: SituationalBuild
   liveGame?: {
     isSimulated: boolean

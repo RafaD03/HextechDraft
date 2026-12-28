@@ -1,8 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from './App.tsx'
-import { OverlayApp } from './components/OverlayApp.tsx'
+import { RootEntry } from './RootEntry.tsx'
 
 const isOverlayMode =
   new URLSearchParams(window.location.search).get('overlay') === '1'
@@ -13,5 +12,7 @@ if (isOverlayMode) {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>{isOverlayMode ? <OverlayApp /> : <App />}</StrictMode>
+  <StrictMode>
+    <RootEntry isOverlayMode={isOverlayMode} />
+  </StrictMode>
 )

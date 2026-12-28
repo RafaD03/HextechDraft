@@ -169,12 +169,6 @@ export function analyzeTeamComps(
 
   const enemyAdCount = enemyChamps.filter((c) => c.damageType === 'AD').length
   const enemyApCount = enemyChamps.filter((c) => c.damageType === 'AP').length
-  const allyApCount = allyChamps.filter(
-    (c) => c.damageType === 'AP' || c.damageType === 'Híbrido'
-  ).length
-  const allyAdCount = allyChamps.filter(
-    (c) => c.damageType === 'AD' || c.damageType === 'Híbrido'
-  ).length
 
   if (enemyChamps.length >= 3 && (enemyAdCount >= 4 || enemies.adPercent >= 78)) {
     alerts.push({
@@ -206,13 +200,13 @@ export function analyzeTeamComps(
     })
   }
 
-  if (allyChamps.length >= 3 && allyApCount === 0) {
+  if (allies.count >= 3 && allies.apPercent < 20) {
     alerts.push({
       id: 'ally-no-ap',
       severity: 'warning',
       label: 'Falta daño AP en tu equipo (el rival puede apilar armadura)',
     })
-  } else if (allyChamps.length >= 3 && allyAdCount === 0) {
+  } else if (allies.count >= 3 && allies.adPercent < 20) {
     alerts.push({
       id: 'ally-no-ad',
       severity: 'warning',

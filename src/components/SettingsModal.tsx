@@ -15,7 +15,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { OVERLAY_SHORTCUT_OPTIONS, RIOT_REGIONS } from '../data/constants'
 import type {
   OverlayShortcut,
@@ -67,9 +67,14 @@ export function SettingsModal({
     settings.autoImportBuild
   )
   const [showKey, setShowKey] = useState(false)
+  const overlayScaleRef = useRef(overlayScale)
+
+  useEffect(() => {
+    overlayScaleRef.current = overlayScale
+  }, [overlayScale])
 
   const handleCancel = () => {
-    if (overlayScale !== settings.overlayScale) {
+    if (overlayScaleRef.current !== settings.overlayScale) {
       onPreviewOverlayScale?.(settings.overlayScale)
     }
     onClose()
@@ -79,7 +84,7 @@ export function SettingsModal({
     if (!isOpen) return
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (overlayScale !== settings.overlayScale) {
+        if (overlayScaleRef.current !== settings.overlayScale) {
           onPreviewOverlayScale?.(settings.overlayScale)
         }
         onClose()
@@ -87,7 +92,7 @@ export function SettingsModal({
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [isOpen, onClose, overlayScale, settings.overlayScale, onPreviewOverlayScale])
+  }, [isOpen, onClose, settings.overlayScale, onPreviewOverlayScale])
 
   if (!isOpen) return null
 
@@ -115,6 +120,9 @@ export function SettingsModal({
       onClick={handleCancel}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
         className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#c8aa6e]/40 bg-[#0f1626] shadow-2xl shadow-black/80"
         onClick={(e) => e.stopPropagation()}
       >
@@ -125,7 +133,10 @@ export function SettingsModal({
               <Settings className="h-5 w-5 text-[#0ac8b9]" />
             </div>
             <div>
-              <h3 className="font-display text-xl font-bold tracking-wide text-[#f0e6d2]">
+              <h3
+                id="settings-modal-title"
+                className="font-display text-xl font-bold tracking-wide text-[#f0e6d2]"
+              >
                 Ajustes · Overlay & Riot API
               </h3>
               <p className="text-xs text-slate-400">
@@ -253,6 +264,7 @@ export function SettingsModal({
 
             <button
               type="button"
+              aria-pressed={autoAcceptMatch}
               onClick={() => setAutoAcceptMatch((v) => !v)}
               className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                 autoAcceptMatch
@@ -286,6 +298,7 @@ export function SettingsModal({
 
             <button
               type="button"
+              aria-pressed={autoImportBuild}
               onClick={() => setAutoImportBuild((v) => !v)}
               className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
                 autoImportBuild

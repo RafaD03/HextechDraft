@@ -7,7 +7,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BuildItemEntry,
   Champion,
@@ -35,37 +35,38 @@ function ItemTile({
   item: BuildItemEntry
   highlightTag?: boolean
 }) {
-  const [imgFailed, setImgFailed] = useState(false)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const imgFailed = failedSrc === item.iconUrl
 
   return (
     <div
-      className="group flex items-center gap-2.5 rounded-xl border border-slate-800/90 bg-[#0d1424]/90 p-2 transition hover:border-[#c8aa6e]/50"
+      className="group flex items-center gap-2 rounded-lg border border-slate-800/90 bg-[#0d1424]/90 p-1.5 transition hover:border-[#c8aa6e]/50"
       title={item.reason ? `${item.name} (${item.gold}g) — ${item.reason}` : `${item.name} (${item.gold}g)`}
     >
-      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[#c8aa6e]/40 bg-slate-950">
+      <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-md border border-[#c8aa6e]/40 bg-slate-950">
         {!imgFailed ? (
           <img
             key={item.iconUrl}
             src={item.iconUrl}
             alt={item.name}
             loading="lazy"
-            onError={() => setImgFailed(true)}
+            onError={() => setFailedSrc(item.iconUrl)}
             className="h-full w-full object-cover"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center font-display text-xs font-bold text-slate-400">
+          <div className="flex h-full w-full items-center justify-center font-display text-[10px] font-bold text-slate-400">
             {item.name.slice(0, 2).toUpperCase()}
           </div>
         )}
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="truncate text-xs font-semibold text-slate-100">
+        <div className="flex items-center justify-between gap-1">
+          <span className="truncate text-[11px] font-semibold leading-tight text-slate-100">
             {item.name}
           </span>
           {item.gold > 0 && (
-            <span className="tabular-nums shrink-0 text-[10px] font-semibold text-[#c8aa6e]">
+            <span className="tabular-nums shrink-0 text-[9px] font-semibold text-[#c8aa6e]">
               {item.gold}g
             </span>
           )}
@@ -73,7 +74,7 @@ function ItemTile({
         {item.tag && (
           <div className="mt-0.5 flex items-center gap-1">
             <span
-              className={`rounded px-1.5 py-0.2 text-[9px] font-bold uppercase ${
+              className={`rounded px-1 py-0.2 text-[8px] font-bold uppercase ${
                 highlightTag && item.tag.includes('Anti-Curación')
                   ? 'bg-rose-500/20 text-rose-300'
                   : highlightTag && item.tag.includes('Anti-AD')
@@ -90,7 +91,7 @@ function ItemTile({
           </div>
         )}
         {item.reason && (
-          <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-400">
+          <p className="mt-0.5 line-clamp-1 text-[9px] leading-tight text-slate-400">
             {item.reason}
           </p>
         )}
@@ -121,11 +122,40 @@ export function BuildsPanel({
     ok: boolean
   } | null>(null)
 
+  const isMountedRef = useRef(true)
+  const activeChampIdRef = useRef(champion.id)
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  useEffect(() => {
+    activeChampIdRef.current = champion.id
+  }, [champion.id])
+
+  useEffect(() => {
+    isMountedRef.current = true
+    const timers = timersRef.current
+    return () => {
+      isMountedRef.current = false
+      for (const id of timers) clearTimeout(id)
+      timers.clear()
+    }
+  }, [])
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id)
+      if (!isMountedRef.current) return
+      fn()
+    }, ms)
+    timersRef.current.add(id)
+  }
+
   const isSuccess = importStatus?.champId === champion.id && importStatus.ok
   const isError = importStatus?.champId === champion.id && !importStatus.ok
 
   const handleImportBuild = async () => {
     if (importing) return
+    const targetChampId = champion.id
+    const targetChampName = champion.name
     setImporting(true)
     setImportStatus(null)
 
@@ -135,12 +165,14 @@ export function BuildsPanel({
     if (electronApi?.importItemSet) {
       try {
         const res = await electronApi.importItemSet(payload)
+        if (!isMountedRef.current) return
         setImporting(false)
+        if (activeChampIdRef.current !== targetChampId) return
         if (res.ok) {
-          setImportStatus({ champId: champion.id, ok: true })
+          setImportStatus({ champId: targetChampId, ok: true })
           onNotify(res.message, 'success')
-          setTimeout(() => {
-            setImportStatus((c) => (c?.champId === champion.id ? null : c))
+          scheduleTimeout(() => {
+            setImportStatus((c) => (c?.champId === targetChampId ? null : c))
           }, 4000)
           return
         }
@@ -151,15 +183,18 @@ export function BuildsPanel({
         } catch {
           // Ignore
         }
-        setImportStatus({ champId: champion.id, ok: false })
+        if (!isMountedRef.current || activeChampIdRef.current !== targetChampId) return
+        setImportStatus({ champId: targetChampId, ok: false })
         onNotify(res.message, 'info')
-        setTimeout(() => {
-          setImportStatus((c) => (c?.champId === champion.id ? null : c))
+        scheduleTimeout(() => {
+          setImportStatus((c) => (c?.champId === targetChampId ? null : c))
         }, 4000)
         return
       } catch (err) {
+        if (!isMountedRef.current) return
         setImporting(false)
-        setImportStatus({ champId: champion.id, ok: false })
+        if (activeChampIdRef.current !== targetChampId) return
+        setImportStatus({ champId: targetChampId, ok: false })
         onNotify(
           `Error importando Set de Objetos: ${err instanceof Error ? err.message : String(err)}`,
           'error'
@@ -174,48 +209,48 @@ export function BuildsPanel({
     } catch {
       // Ignore
     }
-    setTimeout(() => {
+    if (!isMountedRef.current) return
+    scheduleTimeout(() => {
       setImporting(false)
-      setImportStatus({ champId: champion.id, ok: true })
+      if (activeChampIdRef.current !== targetChampId) return
+      setImportStatus({ champId: targetChampId, ok: true })
       onNotify(
-        `Set de objetos de ${champion.name} copiado como JSON oficial de Riot. En la app de escritorio se importa directo al cliente de LoL.`,
+        `Set de objetos de ${targetChampName} copiado como JSON oficial de Riot. En la app de escritorio se importa directo al cliente de LoL.`,
         'info'
       )
-      setTimeout(() => {
-        setImportStatus((c) => (c?.champId === champion.id ? null : c))
+      scheduleTimeout(() => {
+        setImportStatus((c) => (c?.champId === targetChampId ? null : c))
       }, 3500)
     }, 350)
   }
 
   return (
-    <section
-      className={`rounded-2xl border border-slate-800/90 bg-[#11192a]/90 shadow-xl shadow-black/30 ${
-        compactMode ? 'p-3.5' : 'p-5'
-      }`}
-    >
-      <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Package className="h-4 w-4 text-[#c8aa6e]" />
-            <h2 className="font-display text-lg font-bold tracking-wide text-[#f0e6d2]">
-              Build Situacional · {champion.name}
+    <section className="rounded-2xl border border-slate-800/90 bg-[#11192a]/90 p-3 shadow-xl shadow-black/30">
+      <div className="mb-2.5 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Package className="h-3.5 w-3.5 shrink-0 text-[#c8aa6e]" />
+            <h2 className="truncate font-display text-base font-bold tracking-wide text-[#f0e6d2]">
+              Build · {champion.name}
             </h2>
             {hasRealMetaBuild && (
-              <span className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-300 uppercase">
+              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold tracking-wide text-emerald-300 uppercase">
                 Meta Real · OP.GG
               </span>
             )}
           </div>
-          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
+          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
             <Sparkles className="h-3 w-3 shrink-0 text-[#0ac8b9]" />
-            <span>{build.adaptationSummary}</span>
+            <span className="line-clamp-1" title={build.adaptationSummary}>
+              {build.adaptationSummary}
+            </span>
           </p>
         </div>
 
         <button
           onClick={handleImportBuild}
           disabled={importing}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
             isSuccess
               ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-300'
               : isError
@@ -225,71 +260,56 @@ export function BuildsPanel({
         >
           {importing ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3 w-3 animate-spin" />
               Importando...
             </>
           ) : isSuccess ? (
             <>
-              <Check className="h-3.5 w-3.5" />
-              {lcuConnected ? '¡Build importada en LoL!' : '¡Set JSON listo!'}
+              <Check className="h-3 w-3" />
+              {lcuConnected ? '¡Importada!' : '¡JSON listo!'}
             </>
           ) : isError ? (
             <>
-              <AlertCircle className="h-3.5 w-3.5" />
-              JSON copiado (sin LoL)
+              <AlertCircle className="h-3 w-3" />
+              JSON copiado
             </>
           ) : (
             <>
-              <Download className="h-3.5 w-3.5 text-[#c8aa6e]" />
+              <Download className="h-3 w-3 text-[#c8aa6e]" />
               {isDesktop ? 'Importar Build al cliente' : 'Importar Build (JSON)'}
             </>
           )}
         </button>
       </div>
 
-      {/* Boots + Core */}
-      <div className="space-y-3">
-        <div
-          className={`grid gap-2.5 ${
-            compactMode ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-4'
-          }`}
-        >
-          <div className="md:col-span-1">
-            <div className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-              Botas
-            </div>
-            <ItemTile item={build.boots} highlightTag />
+      {/* Boots + Core + Situational */}
+      <div className="space-y-2.5">
+        <div>
+          <div className="mb-1 text-[9px] font-bold tracking-wider text-slate-400 uppercase">
+            Botas y Core (3 principales)
           </div>
-
-          <div className="md:col-span-3">
-            <div className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-              Core Build (3 principales)
-            </div>
-            <div
-              className={`grid gap-2 ${
-                compactMode ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'
-              }`}
-            >
-              {build.core.map((item) => (
-                <ItemTile key={item.id} item={item} />
-              ))}
-            </div>
+          <div className={`grid gap-1.5 ${compactMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
+            <ItemTile item={build.boots} highlightTag />
+            {build.core.map((item) => (
+              <ItemTile key={item.id} item={item} />
+            ))}
           </div>
         </div>
 
         {/* Dynamic Situational Items */}
         <div>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-[#0ac8b9] uppercase">
+          <div className="mb-1 flex items-center gap-1 text-[9px] font-bold tracking-wider text-[#0ac8b9] uppercase">
             <ShieldAlert className="h-3 w-3" />
-            <span>Objetos Situacionales contra este equipo</span>
+            <span>Situacionales vs este equipo</span>
           </div>
-          <div
-            className={`grid gap-2 ${
-              compactMode ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'
-            }`}
-          >
-            {build.situational.map((item) => (
-              <ItemTile key={item.id} item={item} highlightTag />
+          <div className={`grid gap-1.5 ${compactMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
+            {build.situational.map((item, idx) => (
+              <div
+                key={item.id}
+                className={!compactMode && idx === 2 ? 'col-span-2' : ''}
+              >
+                <ItemTile item={item} highlightTag />
+              </div>
             ))}
           </div>
         </div>

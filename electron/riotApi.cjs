@@ -61,9 +61,10 @@ function riotGet(hostname, path, apiKey) {
 }
 
 async function scoutSinglePlayer({ player, apiKey, platformHost, regionalHost, lcuWatcher }) {
-  let puuid = player.puuid || null
+  const safeRole = typeof player?.role === 'string' ? player.role : 'mid'
+  let puuid = player?.puuid || null
   let summonerName =
-    player.side === 'ally' ? `Aliado (${player.role.toUpperCase()})` : `Rival (${player.role.toUpperCase()})`
+    player?.side === 'ally' ? `Aliado (${safeRole.toUpperCase()})` : `Rival (${safeRole.toUpperCase()})`
 
   // Try resolving summonerName / puuid from local LCU if summonerId is available
   if ((!puuid || summonerName.startsWith('Aliado') || summonerName.startsWith('Rival')) && player.summonerId && lcuWatcher) {
@@ -120,6 +121,16 @@ async function scoutSinglePlayer({ player, apiKey, platformHost, regionalHost, l
     return { __authError: true }
   }
 
+  // Detect rate limit early
+  if (
+    accountRes.status === 429 ||
+    leagueRes.status === 429 ||
+    masteryRes.status === 429 ||
+    matchesRes.status === 429
+  ) {
+    return { __rateLimited: true }
+  }
+
   if (accountRes.status === 200 && accountRes.data?.gameName) {
     summonerName = `${accountRes.data.gameName}${accountRes.data.tagLine ? '#' + accountRes.data.tagLine : ''}`
   }
@@ -157,6 +168,10 @@ async function scoutSinglePlayer({ player, apiKey, platformHost, regionalHost, l
     const matchDetails = await Promise.all(
       matchIds.map((id) => riotGet(regionalHost, `/lol/match/v5/matches/${encodeURIComponent(id)}`, apiKey))
     )
+
+    if (matchDetails.some((m) => m.status === 429)) {
+      return { __rateLimited: true }
+    }
 
     let kills = 0
     let deaths = 0
@@ -242,7 +257,7 @@ async function scoutSinglePlayer({ player, apiKey, platformHost, regionalHost, l
 }
 
 async function scoutLiveLobby({ apiKey, region, players, lcuWatcher }) {
-  if (!apiKey || !apiKey.trim()) {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) {
     return {
       ok: false,
       isDemo: true,
@@ -251,12 +266,23 @@ async function scoutLiveLobby({ apiKey, region, players, lcuWatcher }) {
     }
   }
 
-  const safeRegion = (region || 'EUW1').toUpperCase()
+  const safeRegion = (typeof region === 'string' && region ? region : 'EUW1').toUpperCase()
+  if (!Object.prototype.hasOwnProperty.call(PLATFORM_TO_REGIONAL, safeRegion)) {
+    return {
+      ok: false,
+      isDemo: false,
+      message: 'Región inválida.',
+      players: [],
+    }
+  }
+
   const platformHost = `${safeRegion.toLowerCase()}.api.riotgames.com`
-  const regionalHost = `${PLATFORM_TO_REGIONAL[safeRegion] || 'europe'}.api.riotgames.com`
+  const regionalHost = `${PLATFORM_TO_REGIONAL[safeRegion]}.api.riotgames.com`
+  const safePlayers = Array.isArray(players) ? players : []
 
   const results = []
-  for (const player of players || []) {
+  for (const player of safePlayers) {
+    if (!player || typeof player !== 'object') continue
     const rep = await scoutSinglePlayer({
       player,
       apiKey: apiKey.trim(),
@@ -270,6 +296,14 @@ async function scoutLiveLobby({ apiKey, region, players, lcuWatcher }) {
         isDemo: false,
         message: 'Riot API Key inválida o caducada (HTTP 401/403). Renuévala en developer.riotgames.com.',
         players: [],
+      }
+    }
+    if (rep.__rateLimited) {
+      return {
+        ok: false,
+        isDemo: false,
+        message: 'Límite de peticiones de Riot API alcanzado (HTTP 429). Espera unos segundos antes de volver a escanear.',
+        players: results,
       }
     }
     results.push(rep)

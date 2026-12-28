@@ -68,16 +68,26 @@ function parseAllGameData(data) {
   const allPlayers = data.allPlayers
 
   const matchIdentity = (p) => {
-    const names = [p.riotId, p.riotIdGameName, p.summonerName]
-      .filter(Boolean)
-      .map((s) => String(s).toLowerCase())
-    const activeNames = [ap.riotId, ap.riotIdGameName, ap.summonerName]
-      .filter(Boolean)
-      .map((s) => String(s).toLowerCase())
-    return activeNames.some((n) => names.includes(n))
+    const eq = (a, b) =>
+      Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase()
+    return eq(p.riotId, ap.riotId)
+  }
+  const matchSummoner = (p) => {
+    const eq = (a, b) =>
+      Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase()
+    return eq(p.summonerName, ap.summonerName)
+  }
+  const matchGameName = (p) => {
+    const eq = (a, b) =>
+      Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase()
+    return eq(p.riotIdGameName, ap.riotIdGameName)
   }
 
-  const myPlayer = allPlayers.find(matchIdentity) || allPlayers[0]
+  const myPlayer =
+    allPlayers.find(matchIdentity) ||
+    allPlayers.find(matchSummoner) ||
+    allPlayers.find(matchGameName) ||
+    allPlayers[0]
   if (!myPlayer) return null
 
   const myTeam = myPlayer.team || 'ORDER'
@@ -96,19 +106,25 @@ function parseAllGameData(data) {
 
   const myItems = mapItems(myPlayer.items)
 
+  const mapPlayer = (p) => ({
+    championId: normalizeChampKey(p.rawChampionName, p.championName),
+    championName: String(p.championName || ''),
+    summonerName: String(p.riotIdGameName || p.summonerName || p.championName || ''),
+    level: Number(p.level) || 1,
+    kills: Number(p.scores?.kills) || 0,
+    deaths: Number(p.scores?.deaths) || 0,
+    assists: Number(p.scores?.assists) || 0,
+    creepScore: Number(p.scores?.creepScore) || 0,
+    items: mapItems(p.items),
+  })
+
+  const allies = allPlayers
+    .filter((p) => p.team === myTeam && p !== myPlayer)
+    .map(mapPlayer)
+
   const enemies = allPlayers
     .filter((p) => p.team !== myTeam)
-    .map((p) => ({
-      championId: normalizeChampKey(p.rawChampionName, p.championName),
-      championName: String(p.championName || ''),
-      summonerName: String(p.riotIdGameName || p.summonerName || p.championName || ''),
-      level: Number(p.level) || 1,
-      kills: Number(p.scores?.kills) || 0,
-      deaths: Number(p.scores?.deaths) || 0,
-      assists: Number(p.scores?.assists) || 0,
-      creepScore: Number(p.scores?.creepScore) || 0,
-      items: mapItems(p.items),
-    }))
+    .map(mapPlayer)
 
   return {
     active: true,
@@ -123,8 +139,10 @@ function parseAllGameData(data) {
       kills: Number(myPlayer.scores?.kills) || 0,
       deaths: Number(myPlayer.scores?.deaths) || 0,
       assists: Number(myPlayer.scores?.assists) || 0,
+      creepScore: Number(myPlayer.scores?.creepScore) || 0,
       items: myItems,
     },
+    allies,
     enemies,
   }
 }

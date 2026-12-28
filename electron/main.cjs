@@ -129,6 +129,7 @@ function setupAutoUpdater() {
       overlayWindow.destroy()
       overlayWindow = null
     }
+    if (hotkeyPoller) hotkeyPoller.stop()
     if (lcuWatcher) lcuWatcher.stop()
     if (liveClientWatcher) liveClientWatcher.stop()
     autoUpdater.quitAndInstall(false, true)
@@ -146,12 +147,39 @@ function setupAutoUpdater() {
 }
 
 function getDevUrl() {
+  if (app.isPackaged) return null
   const devUrlArg = process.argv.find((a) => a.startsWith('--dev-url='))
-  return (
+  const raw =
     (devUrlArg ? devUrlArg.slice('--dev-url='.length) : null) ||
     process.env.VITE_DEV_SERVER_URL ||
     null
-  )
+  if (!raw) return null
+  try {
+    const parsed = new URL(raw)
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+    ) {
+      return parsed.toString()
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function isAllowedAppNavigation(targetUrl) {
+  try {
+    const parsed = new URL(targetUrl)
+    if (parsed.protocol === 'file:') return true
+    const devUrl = getDevUrl()
+    if (devUrl && parsed.origin === new URL(devUrl).origin) {
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
 }
 
 function clampOverlayScale(scale) {
@@ -228,9 +256,15 @@ function createMainWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
-      shell.openExternal(url)
+      shell.openExternal(url).catch(() => {})
     }
     return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppNavigation(url)) {
+      event.preventDefault()
+    }
   })
 
   const devUrl = getDevUrl()
@@ -282,6 +316,12 @@ function createOverlayWindow() {
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   overlayWindow.setIgnoreMouseEvents(true, { forward: true })
   overlayWindow.webContents.setZoomFactor(factor)
+  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  overlayWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppNavigation(url)) {
+      event.preventDefault()
+    }
+  })
 
   const devUrl = getDevUrl()
   if (devUrl) {
@@ -391,8 +431,11 @@ function setupMetaService() {
   ipcMain.handle('meta:get-champion', async (_event, params) => {
     try {
       const { championKey, role, patchVersion } = params || {}
-      if (!championKey || !role) return null
-      return await metaService.getChampionMeta(championKey, role, patchVersion)
+      const numKey = Number(championKey)
+      if (!Number.isInteger(numKey) || numKey <= 0 || typeof role !== 'string' || !role) {
+        return null
+      }
+      return await metaService.getChampionMeta(numKey, role, patchVersion)
     } catch {
       return null
     }
@@ -551,8 +594,14 @@ function setupLcuBridge() {
   })
 
   ipcMain.handle('riot:scout-lobby', async (_event, params) => {
+    const safeParams = params && typeof params === 'object' ? params : {}
+    const apiKey = typeof safeParams.apiKey === 'string' ? safeParams.apiKey : ''
+    const region = typeof safeParams.region === 'string' ? safeParams.region : 'EUW1'
+    const players = Array.isArray(safeParams.players) ? safeParams.players : []
     return scoutLiveLobby({
-      ...(params || {}),
+      apiKey,
+      region,
+      players,
       lcuWatcher,
     })
   })
@@ -573,21 +622,33 @@ function setupLcuBridge() {
   liveClientWatcher.start()
 }
 
-app.whenReady().then(() => {
-  createMainWindow()
-  createOverlayWindow()
-  setupWindowIpc()
-  setupMetaService()
-  setupLcuBridge()
-  setupOverlayShortcut()
-  setupAutoUpdater()
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow()
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
     }
   })
-})
+
+  app.whenReady().then(() => {
+    createMainWindow()
+    createOverlayWindow()
+    setupWindowIpc()
+    setupMetaService()
+    setupLcuBridge()
+    setupOverlayShortcut()
+    setupAutoUpdater()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow()
+      }
+    })
+  })
+}
 
 app.on('will-quit', () => {
   if (hotkeyPoller) hotkeyPoller.stop()

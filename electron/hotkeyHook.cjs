@@ -116,7 +116,18 @@ class WindowsHotkeyPoller extends EventEmitter {
   setShortcut(nextShortcut) {
     const safe = VALID_SHORTCUTS.has(nextShortcut) ? nextShortcut : 'F8'
     this.shortcut = safe
-    this.prevStates[safe] = false
+    if (safe === 'F8') {
+      this.prevStates[safe] = this._isVkDown(VK_F8)
+    } else if (safe === 'Insert') {
+      this.prevStates[safe] = this._isVkDown(VK_INSERT)
+    } else if (safe === 'F9') {
+      this.prevStates[safe] = this._isVkDown(VK_F9)
+    } else if (safe === 'Ctrl+Shift+H') {
+      this.prevStates[safe] =
+        this._isVkDown(VK_CONTROL) &&
+        this._isVkDown(VK_SHIFT) &&
+        this._isVkDown(VK_H)
+    }
     console.log(
       `[HextechDraft][Hotkey] Atajo principal actualizado a ${safe} (F8 e Insert siguen activos por polling).`
     )

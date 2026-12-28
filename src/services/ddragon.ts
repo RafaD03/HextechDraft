@@ -148,7 +148,7 @@ function inferPlaystyleTags(
   if (dashIds.has(raw.id.toLowerCase())) tags.add('dash')
 
   const antiTankIds = new Set([
-    'fiora', 'gwen', 'brand', 'cassiopeia', 'kogmaw', 'trundle', 'velkoz', 'varus', 'redkayn',
+    'fiora', 'gwen', 'brand', 'cassiopeia', 'kogmaw', 'trundle', 'velkoz', 'varus', 'kayn',
   ])
   if (antiTankIds.has(raw.id.toLowerCase())) tags.add('anti-tank')
 
@@ -445,7 +445,8 @@ function generateCountersForChampion(
   while (entries.length < 3) {
     const fallback = allChampions.find(
       (c) => c.id !== champ.id && !entries.some((e) => e.championId === c.id)
-    )!
+    )
+    if (!fallback) break
     entries.push({
       championId: fallback.id,
       winRate: 52.1,
@@ -662,6 +663,7 @@ export async function loadDataDragonAssets(): Promise<DDragonAssets> {
         parsed.version === latestVersion &&
         parsed.championsRaw &&
         parsed.runesRaw &&
+        parsed.spellsRaw &&
         parsed.itemsRaw
       ) {
         return buildAssetsFromPayload(parsed)

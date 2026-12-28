@@ -33,6 +33,9 @@ const MATCH_LANE_MAP = {
 
 const DEFAULT_ROLES = ['top', 'jungle', 'mid', 'adc', 'support']
 
+let wmicUnavailable = false
+let lockfileMissCount = 0
+
 function execAsync(file, args, timeout = 3000) {
   return new Promise((resolve) => {
     execFile(
@@ -40,7 +43,13 @@ function execAsync(file, args, timeout = 3000) {
       args,
       { timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
-        if (err || !stdout) return resolve('')
+        if (err) {
+          if (file === 'wmic' && err.code === 'ENOENT') {
+            wmicUnavailable = true
+          }
+          return resolve('')
+        }
+        if (!stdout) return resolve('')
         resolve(String(stdout))
       }
     )
@@ -57,7 +66,7 @@ async function detectFromProcess() {
     "(Get-CimInstance Win32_Process -Filter \"Name='LeagueClientUx.exe'\" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty CommandLine)",
   ])
 
-  if (!cmdLine.trim()) {
+  if (!cmdLine.trim() && !wmicUnavailable) {
     cmdLine = await execAsync('wmic', [
       'PROCESS',
       'WHERE',
@@ -172,7 +181,14 @@ function detectFromLockfile() {
 
 async function discoverLcuCredentials() {
   const fromFile = detectFromLockfile()
-  if (fromFile) return fromFile
+  if (fromFile) {
+    lockfileMissCount = 0
+    return fromFile
+  }
+  lockfileMissCount += 1
+  if (lockfileMissCount % 3 !== 1) {
+    return null
+  }
   return detectFromProcess()
 }
 
@@ -349,7 +365,11 @@ function parseGameflowSession(gameflow, localSummoner) {
     return false
   }
 
+  const localInTeamOne = teamOne.some(isLocal)
   const localInTeamTwo = teamTwo.some(isLocal)
+  if (!localInTeamOne && !localInTeamTwo) {
+    return null
+  }
   const myTeamRaw = localInTeamTwo ? teamTwo : teamOne
   const enemyTeamRaw = localInTeamTwo ? teamOne : teamTwo
 
@@ -434,6 +454,7 @@ class LcuWatcher extends EventEmitter {
     this.timer = null
     this.stopped = false
     this.busy = false
+    this.inFlightPoll = null
   }
 
   setAutoAccept(enabled) {
@@ -508,7 +529,7 @@ class LcuWatcher extends EventEmitter {
       this.status.connected &&
       this.autoAcceptEnabled &&
       (this.status.phase === 'Matchmaking' || this.status.phase === 'ReadyCheck')
-    const delay = !this.status.connected ? 3000 : fastQueuePoll ? 650 : 1200
+    const delay = !this.status.connected ? 5000 : fastQueuePoll ? 650 : 1200
     this.scheduleNext(delay)
   }
 
@@ -518,9 +539,21 @@ class LcuWatcher extends EventEmitter {
     this.timer = setTimeout(() => this.tick(), ms)
   }
 
-  async pollOnce() {
-    if (!this.creds) {
+  pollOnce() {
+    if (this.inFlightPoll) {
+      return this.inFlightPoll
+    }
+    this.inFlightPoll = this._pollOnceImpl().finally(() => {
+      this.inFlightPoll = null
+    })
+    return this.inFlightPoll
+  }
+
+  async _pollOnceImpl() {
+    let creds = this.creds
+    if (!creds) {
       const detected = await discoverLcuCredentials()
+      if (this.stopped) return
       if (!detected) {
         this.localSummoner = null
         this.emitStatusIfChanged({
@@ -544,12 +577,13 @@ class LcuWatcher extends EventEmitter {
         return
       }
       this.creds = detected
+      creds = detected
     }
 
     try {
       if (!this.status.connected || !this.localSummoner) {
         const sumRes = await lcuRequest(
-          this.creds,
+          creds,
           'GET',
           '/lol-summoner/v1/current-summoner'
         )
@@ -567,8 +601,8 @@ class LcuWatcher extends EventEmitter {
         null
 
       const [csRes, gfRes] = await Promise.all([
-        lcuRequest(this.creds, 'GET', '/lol-champ-select/v1/session'),
-        lcuRequest(this.creds, 'GET', '/lol-gameflow/v1/session'),
+        lcuRequest(creds, 'GET', '/lol-champ-select/v1/session'),
+        lcuRequest(creds, 'GET', '/lol-gameflow/v1/session'),
       ])
 
       const gfPhase =
@@ -582,7 +616,7 @@ class LcuWatcher extends EventEmitter {
         if (now - this.lastAutoAcceptAt > 3000) {
           try {
             const rcRes = await lcuRequest(
-              this.creds,
+              creds,
               'GET',
               '/lol-matchmaking/v1/ready-check'
             )
@@ -596,7 +630,7 @@ class LcuWatcher extends EventEmitter {
             ) {
               this.lastAutoAcceptAt = now
               const acceptRes = await lcuRequest(
-                this.creds,
+                creds,
                 'POST',
                 '/lol-matchmaking/v1/ready-check/accept'
               )
@@ -623,8 +657,8 @@ class LcuWatcher extends EventEmitter {
             inGame: false,
             phase: 'ChampSelect',
             summonerName,
-            port: this.creds.port,
-            source: this.creds.source,
+            port: creds.port,
+            source: creds.source,
           })
           this.emitChampSelectIfChanged(parsed)
           return
@@ -641,8 +675,8 @@ class LcuWatcher extends EventEmitter {
             inGame: true,
             phase: parsedGf.phase,
             summonerName,
-            port: this.creds.port,
-            source: this.creds.source,
+            port: creds.port,
+            source: creds.source,
           })
           this.emitChampSelectIfChanged(parsedGf)
           return
@@ -657,8 +691,8 @@ class LcuWatcher extends EventEmitter {
           inGame: false,
           phase: gfPhase,
           summonerName,
-          port: this.creds.port,
-          source: this.creds.source,
+          port: creds.port,
+          source: creds.source,
         })
         this.emitChampSelectIfChanged({
           inChampSelect: false,
@@ -697,10 +731,11 @@ class LcuWatcher extends EventEmitter {
   }
 
   async getSummonerById(summonerId) {
-    if (!this.creds || !summonerId) return null
+    const creds = this.creds
+    if (!creds || !summonerId) return null
     try {
       const res = await lcuRequest(
-        this.creds,
+        creds,
         'GET',
         `/lol-summoner/v1/summoners/${summonerId}`
       )
@@ -721,7 +756,8 @@ class LcuWatcher extends EventEmitter {
     if (!this.creds) {
       await this.pollOnce()
     }
-    if (!this.creds) {
+    const creds = this.creds
+    if (!creds) {
       return {
         ok: false,
         isDemo: true,
@@ -803,15 +839,15 @@ class LcuWatcher extends EventEmitter {
 
       // Parallel local LCU calls: Ranked Stats + Recent Match History + Mastery (optional)
       const [rankedRes, historyRes, masteryRes] = await Promise.all([
-        lcuRequest(this.creds, 'GET', `/lol-ranked/v1/ranked-stats/${encodeURIComponent(puuid)}`).catch(() => ({ status: 0, data: null })),
+        lcuRequest(creds, 'GET', `/lol-ranked/v1/ranked-stats/${encodeURIComponent(puuid)}`).catch(() => ({ status: 0, data: null })),
         lcuRequest(
-          this.creds,
+          creds,
           'GET',
           `/lol-match-history/v1/products/lol/${encodeURIComponent(puuid)}/matches?begIndex=0&endIndex=10`
         ).catch(() => ({ status: 0, data: null })),
         summonerId && member.championId > 0
           ? lcuRequest(
-              this.creds,
+              creds,
               'GET',
               `/lol-collections/v1/inventories/${summonerId}/champion-mastery`
             ).catch(() => ({ status: 0, data: null }))
@@ -957,7 +993,13 @@ class LcuWatcher extends EventEmitter {
       }
     }
 
-    const reports = await Promise.all(combined.map(scoutOne))
+    const reports = []
+    const BATCH_SIZE = 3
+    for (let i = 0; i < combined.length; i += BATCH_SIZE) {
+      const batch = combined.slice(i, i + BATCH_SIZE)
+      const batchReports = await Promise.all(batch.map(scoutOne))
+      reports.push(...batchReports)
+    }
 
     return {
       ok: true,
@@ -1000,18 +1042,19 @@ class LcuWatcher extends EventEmitter {
     if (!this.creds) {
       await this.pollOnce()
     }
+    const creds = this.creds
 
-    if (this.creds) {
+    if (creds) {
       try {
         const sumRes = await lcuRequest(
-          this.creds,
+          creds,
           'GET',
           '/lol-summoner/v1/current-summoner'
         )
         const summonerId = sumRes.data?.summonerId
         if (summonerId) {
           const getSetsRes = await lcuRequest(
-            this.creds,
+            creds,
             'GET',
             `/lol-item-sets/v1/item-sets/${summonerId}/sets`
           )
@@ -1030,7 +1073,7 @@ class LcuWatcher extends EventEmitter {
           }
 
           const putRes = await lcuRequest(
-            this.creds,
+            creds,
             'PUT',
             `/lol-item-sets/v1/item-sets/${summonerId}/sets`,
             updatedPayload
@@ -1083,7 +1126,8 @@ class LcuWatcher extends EventEmitter {
     if (!this.creds) {
       await this.pollOnce()
     }
-    if (!this.creds) {
+    const creds = this.creds
+    if (!creds) {
       return {
         ok: false,
         code: 'NOT_CONNECTED',
@@ -1108,8 +1152,8 @@ class LcuWatcher extends EventEmitter {
 
     try {
       const [pagesRes, invRes] = await Promise.all([
-        lcuRequest(this.creds, 'GET', '/lol-perks/v1/pages'),
-        lcuRequest(this.creds, 'GET', '/lol-perks/v1/inventory'),
+        lcuRequest(creds, 'GET', '/lol-perks/v1/pages'),
+        lcuRequest(creds, 'GET', '/lol-perks/v1/inventory'),
       ])
 
       if (pagesRes.status < 200 || pagesRes.status >= 300 || !Array.isArray(pagesRes.data)) {
@@ -1137,15 +1181,30 @@ class LcuWatcher extends EventEmitter {
           editablePages[editablePages.length - 1]
       }
 
+      let backupPage = null
       if (pageToDelete) {
-        await lcuRequest(
-          this.creds,
+        backupPage = {
+          name: pageToDelete.name,
+          primaryStyleId: pageToDelete.primaryStyleId,
+          subStyleId: pageToDelete.subStyleId,
+          selectedPerkIds: pageToDelete.selectedPerkIds,
+          current: Boolean(pageToDelete.current),
+        }
+        const deleteRes = await lcuRequest(
+          creds,
           'DELETE',
           `/lol-perks/v1/pages/${pageToDelete.id}`
         )
+        if (deleteRes.status < 200 || deleteRes.status >= 300) {
+          return {
+            ok: false,
+            code: 'DELETE_FAILED',
+            message: `No se pudo reemplazar la página de runas existente (HTTP ${deleteRes.status}).`,
+          }
+        }
       }
 
-      const createRes = await lcuRequest(this.creds, 'POST', '/lol-perks/v1/pages', {
+      const createRes = await lcuRequest(creds, 'POST', '/lol-perks/v1/pages', {
         name,
         primaryStyleId,
         subStyleId,
@@ -1159,6 +1218,14 @@ class LcuWatcher extends EventEmitter {
           code: 'IMPORTED',
           pageName: name,
           message: `Página "${name}" importada y activada en tu cliente de League of Legends.`,
+        }
+      }
+
+      if (backupPage) {
+        try {
+          await lcuRequest(creds, 'POST', '/lol-perks/v1/pages', backupPage)
+        } catch {
+          // Best-effort restore
         }
       }
 

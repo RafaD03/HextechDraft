@@ -4,23 +4,39 @@ import type {
   Champion,
   ChampionLiveMeta,
   DDragonAssets,
+  EnemyDraft,
   LiveBuildAdvice,
+  LiveGameContextSummary,
+  LiveGamePhase,
   LiveGameSnapshot,
+  LiveMomentumState,
   NextItemSuggestion,
+  Role,
 } from '../types/lol'
-import { buildSituationalItems } from './itemBuilds'
+import { buildSituationalItems, conflictsWithExisting } from './itemBuilds'
 
 const BOOT_IDS = new Set(['3006', '3020', '3047', '3111', '3158', '3009', '3117', '3005'])
 const TRINKET_OR_CONSUMABLE_IDS = new Set([
   '3340', '3363', '3364', '2003', '2031', '2055', '2138', '2139', '2140',
   '1054', '1055', '1056', '1082', '1083', '1101', '1102', '1103',
 ])
+const COMPONENT_ITEM_IDS = new Set([
+  '1001', '1004', '1006', '1011', '1018', '1026', '1027', '1028', '1029', '1031',
+  '1033', '1036', '1037', '1038', '1042', '1043', '1052', '1053', '1057', '1058',
+  '2020', '2021', '2022', '3024', '3044', '3051', '3057', '3066', '3067', '3070',
+  '3076', '3077', '3082', '3086', '3108', '3113', '3114', '3123', '3133', '3134',
+  '3140', '3145', '3147', '3155', '3211', '3802', '3803', '3916', '4630', '4632',
+  '6660', '6670',
+])
 const ANTI_HEAL_COMPLETED_IDS = new Set(['3033', '3165', '3075', '6609'])
 const LETHALITY_ITEM_IDS = new Set(['3142', '6692', '6694', '3814', '6696', '6697', '6698', '6699', '3179'])
 const HEALING_ITEM_IDS = new Set(['3074', '3153', '3072', '3065', '6617', '3107', '6610'])
-const ARMOR_ITEM_IDS = new Set(['3047', '3068', '3075', '3110', '3143', '2502', '3157', '3026', '3190', '3109'])
-const MR_ITEM_IDS = new Set(['3111', '3065', '2504', '3102', '3156', '3091', '4401'])
+const ARMOR_ITEM_IDS = new Set(['3068', '3075', '3110', '3143', '2502', '3157', '3026', '3190', '3109'])
+const MR_ITEM_IDS = new Set(['3065', '2504', '3102', '3156', '3091', '4401'])
 const CRIT_ITEM_IDS = new Set(['3031', '3036', '3033', '3085', '3046', '3094', '6676', '3032', '6675'])
+const EXPENSIVE_LATE_DETOUR_IDS = new Set(['3026', '3089', '3135', '3036'])
+const DEFENSIVE_SURVIVAL_IDS = new Set(['3157', '3102', '3026', '3053', '3143', '2504', '3156', '3110', '3190', '3091'])
+const PERCENT_PEN_IDS = new Set(['3135', '3036', '3033', '6694', '3071'])
 
 const FALLBACK_COSTS: Record<string, { name: string; gold: number }> = {
   '3157': { name: 'Reloj de arena de Zhonya', gold: 3250 },
@@ -29,6 +45,7 @@ const FALLBACK_COSTS: Record<string, { name: string; gold: number }> = {
   '3165': { name: 'Morellonomicón', gold: 2850 },
   '6653': { name: 'Tormento de Liandry', gold: 3000 },
   '3089': { name: 'Sombrero mortal de Rabadon', gold: 3500 },
+  '3031': { name: 'Filo infinito', gold: 3500 },
   '3036': { name: 'Recuerdos de lord Dominik', gold: 3300 },
   '3033': { name: 'Recordatorio letal', gold: 3000 },
   '3026': { name: 'Ángel de la guarda', gold: 3200 },
@@ -45,6 +62,61 @@ const FALLBACK_COSTS: Record<string, { name: string; gold: number }> = {
   '3053': { name: 'Calibrador de Sterak', gold: 3200 },
   '3190': { name: 'Medallón de los Solari de Hierro', gold: 2200 },
   '3814': { name: 'Filo de la noche', gold: 3000 },
+  '3047': { name: 'Botas blindadas', gold: 1200 },
+  '3111': { name: 'Botas de mercurio', gold: 1250 },
+  '3020': { name: 'Botas de hechicero', gold: 1100 },
+  '3006': { name: 'Grebas de berserker', gold: 1100 },
+  '3158': { name: 'Botas jonias de la lucidez', gold: 900 },
+  '6655': { name: 'Eco de Luden', gold: 2750 },
+  '4645': { name: 'Llamasombría', gold: 3200 },
+  '3116': { name: 'Cetro de cristal de Rylai', gold: 2600 },
+  '3074': { name: 'Hidra voraz', gold: 3300 },
+  '3078': { name: 'Fuerza de trinidad', gold: 3333 },
+  '3181': { name: 'Rompecascos', gold: 3000 },
+  '6672': { name: 'Verdugo de krakens', gold: 3000 },
+}
+
+function buildLiveEnemyDraft(
+  liveEnemies: LiveGameSnapshot['enemies'],
+  assets: DDragonAssets,
+  fallbackDraft?: EnemyDraft
+): EnemyDraft {
+  const roleOrder: Role[] = ['top', 'jungle', 'mid', 'adc', 'support']
+  const nextDraft: EnemyDraft = { top: null, jungle: null, mid: null, adc: null, support: null }
+  const liveChamps = liveEnemies
+    .map((e) => assets.championsById[e.championId.toLowerCase()])
+    .filter((c): c is Champion => Boolean(c))
+
+  if (liveChamps.length === 0) {
+    return (
+      fallbackDraft ?? { top: null, jungle: null, mid: null, adc: null, support: null }
+    )
+  }
+
+  const unassigned: Champion[] = []
+  for (const champ of liveChamps) {
+    const openPreferredRole = champ.roles.find((r) => !nextDraft[r]) ?? null
+    if (openPreferredRole) {
+      nextDraft[openPreferredRole] = champ.id
+    } else {
+      unassigned.push(champ)
+    }
+  }
+  for (const champ of unassigned) {
+    const openRole = roleOrder.find((r) => !nextDraft[r])
+    if (openRole) nextDraft[openRole] = champ.id
+  }
+  if (fallbackDraft) {
+    const usedIds = new Set(Object.values(nextDraft).filter((v): v is string => Boolean(v)))
+    for (const r of roleOrder) {
+      const fbId = fallbackDraft[r]
+      if (!nextDraft[r] && fbId && !usedIds.has(fbId)) {
+        nextDraft[r] = fbId
+        usedIds.add(fbId)
+      }
+    }
+  }
+  return nextDraft
 }
 
 function resolveItem(id: string, assets: DDragonAssets): BuildItemEntry {
@@ -66,7 +138,8 @@ export function computeLiveNextItemAdvice(
   myChampion: Champion,
   liveGame: LiveGameSnapshot,
   assets: DDragonAssets,
-  liveMeta?: ChampionLiveMeta | null
+  liveMeta?: ChampionLiveMeta | null,
+  matchContext?: { enemyDraft?: EnemyDraft; laneOpponent?: Champion | null }
 ): LiveBuildAdvice {
   const ownedIds = new Set(liveGame.me.items.map((it) => it.id))
   const hasAnyBoots = liveGame.me.items.some((it) => BOOT_IDS.has(it.id))
@@ -76,7 +149,12 @@ export function computeLiveNextItemAdvice(
 
   // Completed items currently in player's inventory (for visual display)
   const myCompletedItems: BuildItemEntry[] = liveGame.me.items
-    .filter((it) => !TRINKET_OR_CONSUMABLE_IDS.has(it.id))
+    .filter((it) => {
+      if (TRINKET_OR_CONSUMABLE_IDS.has(it.id) || COMPONENT_ITEM_IDS.has(it.id)) return false
+      if (BOOT_IDS.has(it.id)) return true
+      const gold = it.price || assets.itemsById[it.id]?.gold || FALLBACK_COSTS[it.id]?.gold || 0
+      return gold >= 2000
+    })
     .map((it) => {
       const resolved = resolveItem(it.id, assets)
       return {
@@ -96,8 +174,7 @@ export function computeLiveNextItemAdvice(
   const isEnchanter = myChampion.tags.includes('enchanter')
   const isMage =
     !isTank &&
-    !isFighter &&
-    (myChampion.riotTags.includes('Mage') || myChampion.damageType === 'AP')
+    (myChampion.damageType === 'AP' || (!isFighter && myChampion.riotTags.includes('Mage')))
   const isAdAssassin =
     myChampion.tags.includes('assassin') && myChampion.damageType === 'AD'
 
@@ -123,7 +200,7 @@ export function computeLiveNextItemAdvice(
   const enemyThreats: ThreatCandidate[] = []
 
   for (const enemy of liveGame.enemies) {
-    const champMeta = assets.championsById[enemy.championId]
+    const champMeta = assets.championsById[enemy.championId.toLowerCase()]
     const displayName = champMeta?.name || enemy.championName || 'Rival'
     const dmgType = champMeta?.damageType ?? 'AD'
 
@@ -134,11 +211,22 @@ export function computeLiveNextItemAdvice(
     let enemyHealingItems = false
 
     for (const item of enemy.items) {
-      if (ARMOR_ITEM_IDS.has(item.id) || hasItemTag(item.id, 'Armor', assets)) {
+      const itemGold =
+        item.price || assets.itemsById[item.id]?.gold || FALLBACK_COSTS[item.id]?.gold || 0
+      const isCompletedNonBoot =
+        !BOOT_IDS.has(item.id) && !COMPONENT_ITEM_IDS.has(item.id) && itemGold >= 2000
+
+      if (
+        isCompletedNonBoot &&
+        (ARMOR_ITEM_IDS.has(item.id) || hasItemTag(item.id, 'Armor', assets))
+      ) {
         enemyArmor += 1
         armorItemCount += 1
       }
-      if (MR_ITEM_IDS.has(item.id) || hasItemTag(item.id, 'SpellBlock', assets)) {
+      if (
+        isCompletedNonBoot &&
+        (MR_ITEM_IDS.has(item.id) || hasItemTag(item.id, 'SpellBlock', assets))
+      ) {
         enemyMr += 1
         mrItemCount += 1
       }
@@ -186,11 +274,13 @@ export function computeLiveNextItemAdvice(
 
   const fedAdThreat = enemyThreats.find(
     (e) =>
-      (e.damageType === 'AD' || e.hasLethality) &&
+      (e.damageType === 'AD' || e.damageType === 'Híbrido' || e.hasLethality) &&
       (e.score >= 7.5 || e.level >= myLevel + 2)
   )
   const fedApThreat = enemyThreats.find(
-    (e) => e.damageType === 'AP' && (e.score >= 7.5 || e.level >= myLevel + 2)
+    (e) =>
+      (e.damageType === 'AP' || e.damageType === 'Híbrido') &&
+      (e.score >= 7.5 || e.level >= myLevel + 2)
   )
   const fedCritThreat = enemyThreats.find((e) => e.hasCrit && e.score >= 5)
 
@@ -249,42 +339,184 @@ export function computeLiveNextItemAdvice(
   const pool: CandidateRec[] = []
 
   const addCandidate = (id: string, priority: number, tag: string, reason: string) => {
-    if (ownedIds.has(id)) return
+    if (ownedIds.has(id) || conflictsWithExisting(id, ownedIds)) return
     if (BOOT_IDS.has(id) && hasAnyBoots) return
     if (ANTI_HEAL_COMPLETED_IDS.has(id) && hasAntiHeal) return
     if (pool.some((c) => c.id === id)) return
     pool.push({ id, priority, tag, reason })
   }
 
-  // 0. Prioritize the champion's REAL Meta Core Build first (1st and 2nd Core items before situational detours!)
-  const emptyDraft = { top: null, jungle: null, mid: null, adc: null, support: null }
-  const baselineBuild = buildSituationalItems(myChampion, emptyDraft, assets, liveMeta)
-  const ownedCoreCount = baselineBuild.core.filter((it) => ownedIds.has(it.id)).length
+  // Compute Game Phase (early / mid / late)
+  const completedNonBootCount = myCompletedItems.filter((it) => !BOOT_IDS.has(it.id)).length
+  let phase: LiveGamePhase = 'mid'
+  let phaseLabel = 'Mid Game'
+  if (liveGame.gameTime < 840 || (completedNonBootCount === 0 && myLevel < 11)) {
+    phase = 'early'
+    phaseLabel = 'Early Game'
+  } else if (
+    liveGame.gameTime >= 1500 ||
+    completedNonBootCount >= 3 ||
+    myLevel >= 15
+  ) {
+    phase = 'late'
+    phaseLabel = 'Late Game'
+  }
 
-  // If the player hasn't finished their 1st Core item yet, keep Core #1 top priority (priority 98)
-  baselineBuild.core.forEach((it, idx) => {
-    const corePrio =
-      ownedCoreCount === 0 && idx === 0
-        ? 98
-        : ownedCoreCount <= 1 && idx <= 1
-          ? 91 - idx * 2
-          : 82 - idx * 2
-    const label = liveMeta?.coreItems?.length ? 'Core Meta Real' : 'Core Principal'
-    addCandidate(
-      it.id,
-      corePrio,
-      label,
-      `Objeto Core #${idx + 1} del meta actual para ${myChampion.name} — prioriza completar tu núcleo de daño/escala.`
+  // Identify direct lane opponent & compute lane momentum (ahead / even / behind)
+  const targetOpponentId = matchContext?.laneOpponent?.id?.toLowerCase() ?? null
+  const laneRival =
+    (targetOpponentId
+      ? liveGame.enemies.find((e) => e.championId.toLowerCase() === targetOpponentId)
+      : undefined) ??
+    liveGame.enemies.find(
+      (e) =>
+        assets.championsById[e.championId.toLowerCase()]?.primaryRole ===
+        myChampion.primaryRole
+    ) ??
+    liveGame.enemies.find((e) =>
+      assets.championsById[e.championId.toLowerCase()]?.roles.includes(
+        myChampion.primaryRole
+      )
     )
+
+  const laneRivalChamp = laneRival
+    ? assets.championsById[laneRival.championId.toLowerCase()]
+    : matchContext?.laneOpponent ?? null
+  const laneOpponentName =
+    laneRivalChamp?.name || laneRival?.championName || null
+
+  const me = liveGame.me
+  const myLaneScore =
+    (me.kills - me.deaths) * 2 +
+    (me.level - (laneRival?.level ?? me.level)) * 1.5 +
+    ((me.creepScore || 0) - (laneRival?.creepScore || 0)) / 25
+
+  let laneStatus: LiveMomentumState = 'even'
+  if (myLaneScore >= 3 || (me.kills >= 3 && me.kills - me.deaths >= 2)) {
+    laneStatus = 'ahead'
+  } else if (myLaneScore <= -3 || (me.deaths >= 3 && me.deaths - me.kills >= 2)) {
+    laneStatus = 'behind'
+  }
+
+  const laneLabel =
+    laneStatus === 'ahead'
+      ? `Ganando línea (${me.kills}/${me.deaths})`
+      : laneStatus === 'behind'
+        ? laneOpponentName
+          ? `Por detrás vs ${laneOpponentName} (${me.kills}/${me.deaths})`
+          : `Línea por detrás (${me.kills}/${me.deaths})`
+        : `Línea igualada (${me.kills}/${me.deaths})`
+
+  // Compute overall team momentum from real ally + enemy telemetry
+  const allies = Array.isArray(liveGame.allies) ? liveGame.allies : []
+  const allyKills = me.kills + allies.reduce((sum, p) => sum + p.kills, 0)
+  const enemyKills = liveGame.enemies.reduce((sum, p) => sum + p.kills, 0)
+  const killDiff = allyKills - enemyKills
+  const allyAvgLvl =
+    (me.level + allies.reduce((sum, p) => sum + p.level, 0)) / (1 + allies.length)
+  const enemyAvgLvl =
+    liveGame.enemies.length > 0
+      ? liveGame.enemies.reduce((sum, p) => sum + p.level, 0) /
+        liveGame.enemies.length
+      : me.level
+  const avgLvlDiff = allyAvgLvl - enemyAvgLvl
+
+  let teamStatus: LiveMomentumState = 'even'
+  if (killDiff >= 5 || avgLvlDiff >= 1.0) {
+    teamStatus = 'ahead'
+  } else if (killDiff <= -5 || avgLvlDiff <= -1.0) {
+    teamStatus = 'behind'
+  }
+
+  const teamLabel =
+    teamStatus === 'ahead'
+      ? `Equipo por delante (${allyKills}-${enemyKills})`
+      : teamStatus === 'behind'
+        ? `Equipo por detrás (${allyKills}-${enemyKills})`
+        : `Equipo igualado (${allyKills}-${enemyKills})`
+
+  const context: LiveGameContextSummary = {
+    phase,
+    phaseLabel,
+    laneStatus,
+    laneLabel,
+    teamStatus,
+    teamLabel,
+    laneOpponentName,
+  }
+
+  // 0. Prioritize the champion's REAL Meta Core Build adapted to the live enemy draft
+  const liveEnemyDraft = buildLiveEnemyDraft(
+    liveGame.enemies,
+    assets,
+    matchContext?.enemyDraft
+  )
+  const baselineBuild = buildSituationalItems(
+    myChampion,
+    liveEnemyDraft,
+    assets,
+    liveMeta
+  )
+  const ownedCoreCount = baselineBuild.core.filter((it) => ownedIds.has(it.id)).length
+  const coreItemIds = new Set(baselineBuild.core.map((it) => it.id))
+
+  // Phase-aware Core item priority
+  baselineBuild.core.forEach((it, idx) => {
+    let corePrio: number
+    if (phase === 'early') {
+      corePrio = idx === 0 && ownedCoreCount === 0 ? 99 : idx === 1 ? 90 : 80 - idx * 2
+    } else if (phase === 'mid') {
+      if (ownedCoreCount === 0 && idx === 0) {
+        corePrio = 98
+      } else if (idx === 1 && !ownedIds.has(it.id)) {
+        corePrio = laneStatus === 'behind' ? 88 : 92
+      } else {
+        corePrio = 84 - idx * 2
+      }
+    } else {
+      corePrio = 82 - idx * 2
+    }
+
+    const label = liveMeta?.coreItems?.length ? 'Core Meta Real' : 'Core Principal'
+    const phaseNote =
+      phase === 'early' && idx === 0
+        ? `En Early Game prioriza cerrar tu Core #1 antes de desvíos situacionales.`
+        : phase === 'mid' && laneStatus === 'ahead' && teamStatus !== 'behind'
+          ? `Ganando línea en Mid Game → acelera tu Core #${idx + 1} para hacer snowball.`
+          : `Objeto Core #${idx + 1} del meta actual para ${myChampion.name} — mantiene tu núcleo de daño/escala.`
+    addCandidate(it.id, corePrio, label, phaseNote)
   })
 
   if (!hasAnyBoots && liveGame.gameTime >= 300) {
-    addCandidate(
-      baselineBuild.boots.id,
-      86,
-      'Botas Meta',
-      `Aún no tienes botas mejoradas → complétalas para ganar movilidad y rotaciones.`
-    )
+    let bootId = baselineBuild.boots.id
+    let bootTag = 'Botas Meta'
+    let bootReason = `${phaseLabel}: aún no tienes botas mejoradas → complétalas para ganar movilidad y rotaciones.`
+
+    if (laneStatus === 'behind' && laneRivalChamp) {
+      const rivalHasLethality = Boolean(
+        laneRival?.items.some(
+          (it) =>
+            LETHALITY_ITEM_IDS.has(it.id) ||
+            hasItemTag(it.id, 'ArmorPenetration', assets)
+        )
+      )
+      const rivalIsApOrCc =
+        laneRivalChamp.damageType === 'AP' || laneRivalChamp.tags.includes('cc-heavy')
+      const rivalIsAd = laneRivalChamp.damageType === 'AD' || rivalHasLethality
+
+      if (rivalIsAd) {
+        bootId = '3047'
+        bootTag = 'Botas Anti-AD'
+        bootReason = `Por detrás vs ${laneRivalChamp.name} (${phaseLabel}) → Botas blindadas frenan su daño físico en línea.`
+      } else if (rivalIsApOrCc) {
+        bootId = '3111'
+        bootTag = 'Botas Anti-AP/CC'
+        bootReason = `Por detrás vs ${laneRivalChamp.name} (${phaseLabel}) → Botas de mercurio reducen su burst AP y CC.`
+      }
+    }
+
+    const bootPrio = phase === 'early' ? 90 : 87
+    addCandidate(bootId, bootPrio, bootTag, bootReason)
   }
 
   // 1. Counter fed AD Assassin / Burst
@@ -445,9 +677,80 @@ export function computeLiveNextItemAdvice(
       it.id,
       68 - idx * 2,
       it.tag || 'Situacional',
-      it.reason || `Complemento sólido para escalar en el juego tardío con ${myChampion.name}.`
+      it.reason || `Complemento sólido para escalar en ${phaseLabel} con ${myChampion.name}.`
     )
   })
+
+  // 8. In Late Game, ensure capstone damage items are considered for mages / marksmen
+  if (phase === 'late') {
+    if (isMage && !ownedIds.has('3089')) {
+      addCandidate(
+        '3089',
+        86,
+        'Capstone AP',
+        `Late Game: Sombrero mortal de Rabadon multiplica todo tu AP para cerrar teamfights.`
+      )
+    } else if (isMarksman && !ownedIds.has('3031')) {
+      addCandidate(
+        '3031',
+        86,
+        'Capstone Crítico',
+        `Late Game: Filo infinito dispara el daño de tus críticos en peleas decisivas.`
+      )
+    }
+  }
+
+  // 9. Dynamically shape priorities & explanations by Phase + Lane + Team momentum
+  for (const cand of pool) {
+    if (BOOT_IDS.has(cand.id)) continue
+
+    if (phase === 'early') {
+      if (EXPENSIVE_LATE_DETOUR_IDS.has(cand.id) && !coreItemIds.has(cand.id)) {
+        cand.priority -= 14
+        cand.reason = `${cand.reason} (En Early Game conviene completar antes tu Core #1 y Botas.)`
+      }
+    } else if (phase === 'mid') {
+      if (laneStatus === 'ahead' && teamStatus === 'behind') {
+        if (DEFENSIVE_SURVIVAL_IDS.has(cand.id)) {
+          cand.priority += 5
+          cand.reason = `Vas por delante pero tu equipo va por detrás en Mid Game → protege tu recompensa. ${cand.reason}`
+        }
+      } else if (laneStatus === 'behind' || teamStatus === 'behind') {
+        if (DEFENSIVE_SURVIVAL_IDS.has(cand.id)) {
+          cand.priority += 6
+          cand.reason = `Vas por detrás en Mid Game → prioriza supervivencia. ${cand.reason}`
+        }
+      } else if (laneStatus === 'ahead') {
+        const isOffensiveCoreOrMeta =
+          coreItemIds.has(cand.id) ||
+          (!DEFENSIVE_SURVIVAL_IDS.has(cand.id) && !isTank && !isSupport)
+        if (isOffensiveCoreOrMeta) {
+          cand.priority += 5
+          if (!cand.reason.includes('snowball')) {
+            cand.reason = `Ganando línea en Mid Game → acelera daño para snowball. ${cand.reason}`
+          }
+        }
+      }
+    } else if (phase === 'late') {
+      if (
+        PERCENT_PEN_IDS.has(cand.id) &&
+        (armorItemCount >= 2 || mrItemCount >= 2)
+      ) {
+        cand.priority += 6
+        cand.reason = `Late Game: ${cand.reason}`
+      }
+      if (DEFENSIVE_SURVIVAL_IDS.has(cand.id) && (fedAdThreat || fedApThreat)) {
+        cand.priority += 6
+        cand.reason = `Late Game decisivo: ${cand.reason}`
+      }
+      if (
+        (cand.id === '3089' && isMage) ||
+        (cand.id === '3031' && isMarksman)
+      ) {
+        cand.priority += 7
+      }
+    }
+  }
 
   pool.sort((a, b) => b.priority - a.priority)
 
@@ -463,8 +766,50 @@ export function computeLiveNextItemAdvice(
     }
   }
 
+  const fallbackCandidates: CandidateRec[] = isMage
+    ? [
+        { id: '3157', priority: 50, tag: 'Situacional', reason: 'Estasis defensiva clave para sobrevivir a teamfights tardías.' },
+        { id: '3089', priority: 48, tag: 'Alternativa', reason: 'Máximo pico de poder de habilidad si buscas cerrar rápido.' },
+        { id: '3135', priority: 46, tag: 'Alternativa', reason: 'Penetración mágica porcentual contra resistencias rivales.' },
+        { id: '3102', priority: 44, tag: 'Alternativa', reason: 'Escudo de hechizos para bloquear iniciaciones peligrosas.' },
+      ]
+    : isTank
+      ? [
+          { id: '3075', priority: 50, tag: 'Situacional', reason: 'Armadura sólida y Cortacuras contra tiradores enemigos.' },
+          { id: '3143', priority: 48, tag: 'Alternativa', reason: 'Reduce el daño crítico y ralentiza a los carries rivales.' },
+          { id: '2504', priority: 46, tag: 'Alternativa', reason: 'Escudo mágico masivo contra composiciones de burst AP.' },
+          { id: '3065', priority: 44, tag: 'Alternativa', reason: 'Resistencia mágica y amplificación de curaciones/escudos.' },
+        ]
+      : isEnchanter
+        ? [
+            { id: '3190', priority: 50, tag: 'Situacional', reason: 'Escudo en área para proteger a todo tu equipo.' },
+            { id: '3107', priority: 48, tag: 'Alternativa', reason: 'Curación en área decisiva en peleas por objetivos.' },
+            { id: '3165', priority: 46, tag: 'Alternativa', reason: 'Aplica Cortacuras si tu equipo aún no lo compró.' },
+            { id: '3157', priority: 44, tag: 'Alternativa', reason: 'Supervivencia adicional contra asesinos enemigos.' },
+          ]
+        : isMarksman
+          ? [
+              { id: '3036', priority: 50, tag: 'Situacional', reason: 'Penetración de armadura porcentual para sostener tu DPS.' },
+              { id: '3026', priority: 48, tag: 'Alternativa', reason: 'Segunda vida crucial en peleas decisivas de late game.' },
+              { id: '3046', priority: 46, tag: 'Alternativa', reason: 'Velocidad de ataque y movimiento para kitear mejor.' },
+              { id: '3091', priority: 44, tag: 'Alternativa', reason: 'Resistencia mágica, velocidad de ataque y tenacidad.' },
+            ]
+          : [
+              { id: '3026', priority: 50, tag: 'Situacional', reason: 'Objeto defensivo versátil para asegurar las últimas peleas.' },
+              { id: '3053', priority: 48, tag: 'Alternativa', reason: 'Escudo y tenacidad para aguantar en medio de la pelea.' },
+              { id: '3814', priority: 46, tag: 'Alternativa', reason: 'Escudo de hechizos para entrar sin ser frenado.' },
+              { id: '3153', priority: 44, tag: 'Alternativa', reason: 'Daño porcentual y robo de vida para duelos largos.' },
+            ]
+
+  for (const fb of fallbackCandidates) {
+    if (ownedIds.has(fb.id) || conflictsWithExisting(fb.id, ownedIds)) continue
+    if (pool.some((c) => c.id === fb.id)) continue
+    pool.push(fb)
+  }
+
+  const primaryCand = pool[0]
   const primary = toSuggestion(
-    pool[0] ?? {
+    primaryCand ?? {
       id: '3026',
       priority: 50,
       tag: 'Situacional',
@@ -472,9 +817,18 @@ export function computeLiveNextItemAdvice(
     }
   )
 
+  const usedWithPrimary = new Set<string>(ownedIds)
+  usedWithPrimary.add(primary.item.id)
+
+  const altCand = pool.find(
+    (c) =>
+      c.id !== primary.item.id &&
+      !ownedIds.has(c.id) &&
+      !conflictsWithExisting(c.id, usedWithPrimary)
+  )
   const alternative = toSuggestion(
-    pool[1] ?? {
-      id: isMage ? '3089' : '3053',
+    altCand ?? {
+      id: isMage ? '3089' : '3071',
       priority: 45,
       tag: 'Alternativa',
       reason: 'Opción ofensiva alternativa si vas por delante y buscas cerrar rápido.',
@@ -484,6 +838,7 @@ export function computeLiveNextItemAdvice(
   return {
     primary,
     alternative,
+    context,
     threats,
     myCompletedItems,
   }
@@ -491,22 +846,22 @@ export function computeLiveNextItemAdvice(
 
 export const LIVE_SIMULATION_SCENARIOS = [
   {
-    name: 'Zed 7/1 con Letalidad + Aatrox con Curación',
-    shortName: 'Zed 7/1 Letalidad',
+    name: 'Mid Game (18:45) · Equipo por detrás (8-16), Zed 7/1 + Aatrox',
+    shortName: 'Mid · Zed 7/1',
   },
   {
-    name: 'Enemigos apilando Armadura y Vida (Ornn + Malphite)',
-    shortName: 'Rival Full Armadura',
+    name: 'Late Game (28:10) · Equipo igualado (21-20), Tanques Full Armadura',
+    shortName: 'Late · Full Armor',
   },
   {
-    name: 'Syndra 8/1 Burst AP + Jinx Crítico',
-    shortName: 'Syndra 8/1 AP',
+    name: 'Early Game (10:20) · Ganando línea (3/0/1, 88 CS)',
+    shortName: 'Early · Snowball',
   },
 ]
 
 /**
  * Generates realistic simulated Live Client Data snapshots tailored to the user's current champion
- * so the user can test real-time item adaptation without launching a live match!
+ * so the user can test real-time item adaptation across Early / Mid / Late game without launching a match!
  */
 export function buildSimulatedLiveGame(
   myChampion: Champion,
@@ -524,15 +879,31 @@ export function buildSimulatedLiveGame(
     assets
   )
 
-  // Give player realistic mid-game inventory (Boots + 1st Core item) so advisor never repeats them
-  const starterOwned = [baseline.boots, baseline.core[0]].map((it, slot) => ({
+  // Mid-game starter inventory (Boots + 1st Core item)
+  const midOwned = [baseline.boots, baseline.core[0]].map((it, slot) => ({
     id: it.id,
     name: it.name,
     price: it.gold,
     slot,
   }))
 
+  // Late-game inventory (Boots + Core #1 + Core #2 + Core #3 if available)
+  const lateOwned = [baseline.boots, ...baseline.core.slice(0, 3)].map((it, slot) => ({
+    id: it.id,
+    name: it.name,
+    price: it.gold,
+    slot,
+  }))
+
+  // Early-game inventory (Starter + basic components only, no completed item or upgraded boots)
+  const earlyOwned = [
+    { id: '1056', name: 'Anillo de Doran', price: 400, slot: 0 },
+    { id: '1001', name: 'Botas', price: 300, slot: 1 },
+    { id: '3802', name: 'Capítulo perdido', price: 1200, slot: 2 },
+  ]
+
   if (safeIdx === 0) {
+    // Mid Game (18:45) — Team behind 8-16, Zed 7/1 + Aatrox healing
     return {
       active: true,
       isSimulated: true,
@@ -547,8 +918,55 @@ export function buildSimulatedLiveGame(
         kills: 3,
         deaths: 2,
         assists: 4,
-        items: starterOwned,
+        creepScore: 148,
+        items: midOwned,
       },
+      allies: [
+        {
+          championId: 'garen',
+          championName: 'Garen',
+          summonerName: 'DemaciaTop',
+          level: 11,
+          kills: 2,
+          deaths: 5,
+          assists: 1,
+          creepScore: 132,
+          items: [{ id: '3078', name: 'Fuerza de trinidad', price: 3333, slot: 0 }],
+        },
+        {
+          championId: 'jarvaniv',
+          championName: 'Jarvan IV',
+          summonerName: 'FlagDrag',
+          level: 10,
+          kills: 1,
+          deaths: 4,
+          assists: 4,
+          creepScore: 104,
+          items: [{ id: '6692', name: 'Eclipse', price: 2900, slot: 0 }],
+        },
+        {
+          championId: 'kaisa',
+          championName: "Kai'Sa",
+          summonerName: 'VoidADC',
+          level: 10,
+          kills: 2,
+          deaths: 3,
+          assists: 2,
+          creepScore: 139,
+          items: [{ id: '6672', name: 'Verdugo de krakens', price: 3000, slot: 0 }],
+        },
+        {
+          championId: 'nautilus',
+          championName: 'Nautilus',
+          summonerName: 'HookCity',
+          level: 9,
+          kills: 0,
+          deaths: 2,
+          assists: 5,
+          creepScore: 26,
+          items: [{ id: '3190', name: 'Medallón de los Solari de Hierro', price: 2200, slot: 0 }],
+        },
+      ],
       enemies: [
         {
           championId: 'aatrox',
@@ -599,8 +1017,8 @@ export function buildSimulatedLiveGame(
           championName: 'Jinx',
           summonerName: 'Fishbones',
           level: 10,
-          kills: 2,
-          deaths: 4,
+          kills: 1,
+          deaths: 2,
           assists: 3,
           creepScore: 141,
           items: [{ id: '6672', name: 'Verdugo de krakens', price: 3000, slot: 0 }],
@@ -611,7 +1029,7 @@ export function buildSimulatedLiveGame(
           summonerName: 'LanternPls',
           level: 9,
           kills: 0,
-          deaths: 3,
+          deaths: 0,
           assists: 9,
           creepScore: 28,
           items: [{ id: '3190', name: 'Medallón de los Solari de Hierro', price: 2200, slot: 0 }],
@@ -621,175 +1039,287 @@ export function buildSimulatedLiveGame(
   }
 
   if (safeIdx === 1) {
+    // Late Game (28:10) — Even team 21-20, Tanks stacking heavy Armor (Ornn, Malphite, Jinx)
     return {
       active: true,
       isSimulated: true,
       scenarioName: LIVE_SIMULATION_SCENARIOS[1].name,
-      gameTime: 1380, // 23:00
+      gameTime: 1690, // 28:10
       gameMode: 'CLASSIC',
       me: {
         championId: myChampion.id,
         championName: myChampion.name,
-        level: 13,
-        currentGold: 2780,
-        kills: 4,
-        deaths: 2,
-        assists: 5,
-        items: starterOwned,
+        level: 16,
+        currentGold: 3250,
+        kills: 6,
+        deaths: 4,
+        assists: 8,
+        creepScore: 242,
+        items: lateOwned,
       },
+      allies: [
+        {
+          championId: 'darius',
+          championName: 'Darius',
+          summonerName: 'NoxianMight',
+          level: 16,
+          kills: 5,
+          deaths: 4,
+          assists: 6,
+          creepScore: 224,
+          items: [
+            { id: '3047', name: 'Botas blindadas', price: 1200, slot: 0 },
+            { id: '3078', name: 'Fuerza de trinidad', price: 3333, slot: 1 },
+            { id: '3053', name: 'Calibrador de Sterak', price: 3200, slot: 2 },
+          ],
+        },
+        {
+          championId: 'viego',
+          championName: 'Viego',
+          summonerName: 'RuinedKing',
+          level: 15,
+          kills: 4,
+          deaths: 5,
+          assists: 7,
+          creepScore: 186,
+          items: [
+            { id: '3111', name: 'Botas de mercurio', price: 1250, slot: 0 },
+            { id: '3153', name: 'Hoja del rey arruinado', price: 3200, slot: 1 },
+            { id: '3078', name: 'Fuerza de trinidad', price: 3333, slot: 2 },
+          ],
+        },
+        {
+          championId: 'jhin',
+          championName: 'Jhin',
+          summonerName: 'FourShots',
+          level: 15,
+          kills: 5,
+          deaths: 4,
+          assists: 9,
+          creepScore: 238,
+          items: [
+            { id: '3009', name: 'Botas de rapidez', price: 1000, slot: 0 },
+            { id: '3031', name: 'Filo infinito', price: 3500, slot: 1 },
+            { id: '3094', name: 'Cañón de fuego rápido', price: 2650, slot: 2 },
+          ],
+        },
+        {
+          championId: 'lulu',
+          championName: 'Lulu',
+          summonerName: 'PixShield',
+          level: 13,
+          kills: 1,
+          deaths: 3,
+          assists: 16,
+          creepScore: 34,
+          items: [
+            { id: '3158', name: 'Botas jonias de la lucidez', price: 900, slot: 0 },
+            { id: '6617', name: 'Renovación de piedra lunar', price: 2200, slot: 1 },
+            { id: '3107', name: 'Redención', price: 2300, slot: 2 },
+          ],
+        },
+      ],
       enemies: [
         {
           championId: 'ornn',
           championName: 'Ornn',
           summonerName: 'ForgeMaster',
-          level: 14,
-          kills: 3,
-          deaths: 1,
-          assists: 7,
-          creepScore: 185,
+          level: 16,
+          kills: 4,
+          deaths: 3,
+          assists: 11,
+          creepScore: 226,
           items: [
             { id: '3047', name: 'Botas blindadas', price: 1200, slot: 0 },
             { id: '3068', name: 'Égida de fuego solar', price: 2800, slot: 1 },
             { id: '3075', name: 'Malla de espinas', price: 2450, slot: 2 },
-            { id: '2504', name: 'Rookern kaénico', price: 2900, slot: 3 },
+            { id: '3143', name: 'Presagio de Randuin', price: 2700, slot: 3 },
           ],
         },
         {
-          championId: 'amumu',
-          championName: 'Amumu',
-          summonerName: 'SadMummy',
-          level: 12,
-          kills: 2,
-          deaths: 2,
-          assists: 10,
-          creepScore: 132,
+          championId: 'malphite',
+          championName: 'Malphite',
+          summonerName: 'RockSolid',
+          level: 15,
+          kills: 3,
+          deaths: 4,
+          assists: 13,
+          creepScore: 178,
           items: [
             { id: '3047', name: 'Botas blindadas', price: 1200, slot: 0 },
-            { id: '3068', name: 'Égida de fuego solar', price: 2800, slot: 1 },
-            { id: '3110', name: 'Corazón de hielo', price: 2500, slot: 2 },
+            { id: '3110', name: 'Corazón de hielo', price: 2500, slot: 1 },
+            { id: '3068', name: 'Égida de fuego solar', price: 2800, slot: 2 },
+            { id: '3075', name: 'Malla de espinas', price: 2450, slot: 3 },
           ],
         },
         {
           championId: 'galio',
           championName: 'Galio',
           summonerName: 'ColossusMid',
-          level: 13,
-          kills: 2,
-          deaths: 2,
-          assists: 8,
-          creepScore: 164,
+          level: 16,
+          kills: 4,
+          deaths: 4,
+          assists: 10,
+          creepScore: 215,
           items: [
             { id: '3111', name: 'Botas de mercurio', price: 1250, slot: 0 },
             { id: '2504', name: 'Rookern kaénico', price: 2900, slot: 1 },
+            { id: '3157', name: 'Reloj de arena de Zhonya', price: 3250, slot: 2 },
           ],
         },
         {
-          championId: 'caitlyn',
-          championName: 'Caitlyn',
-          summonerName: 'HeadshotADC',
-          level: 12,
-          kills: 4,
-          deaths: 3,
-          assists: 4,
-          creepScore: 178,
+          championId: 'jinx',
+          championName: 'Jinx',
+          summonerName: 'HyperJinx',
+          level: 15,
+          kills: 8,
+          deaths: 5,
+          assists: 6,
+          creepScore: 254,
           items: [
-            { id: '3031', name: 'Filo infinito', price: 3500, slot: 0 },
-            { id: '3094', name: 'Cañón de fuego rápido', price: 2650, slot: 1 },
+            { id: '3006', name: 'Grebas de berserker', price: 1100, slot: 0 },
+            { id: '3031', name: 'Filo infinito', price: 3500, slot: 1 },
+            { id: '3085', name: 'Huracán de Runaan', price: 2650, slot: 2 },
+            { id: '3036', name: 'Recuerdos de lord Dominik', price: 3300, slot: 3 },
           ],
         },
         {
           championId: 'leona',
           championName: 'Leona',
           summonerName: 'SolarFlare',
-          level: 10,
+          level: 13,
           kills: 1,
-          deaths: 4,
-          assists: 11,
-          creepScore: 34,
-          items: [{ id: '3075', name: 'Malla de espinas', price: 2450, slot: 0 }],
+          deaths: 5,
+          assists: 15,
+          creepScore: 38,
+          items: [
+            { id: '3190', name: 'Medallón de los Solari de Hierro', price: 2200, slot: 0 },
+            { id: '3075', name: 'Malla de espinas', price: 2450, slot: 1 },
+          ],
         },
       ],
     }
   }
 
+  // Scenario 2: Early Game (10:20) — Ahead in lane (3/0/1, 88 CS vs rival 0/3), building 1st Core + Boots
   return {
     active: true,
     isSimulated: true,
     scenarioName: LIVE_SIMULATION_SCENARIOS[2].name,
-    gameTime: 1260, // 21:00
+    gameTime: 620, // 10:20
     gameMode: 'CLASSIC',
     me: {
       championId: myChampion.id,
       championName: myChampion.name,
-      level: 12,
-      currentGold: 3180,
+      level: 8,
+      currentGold: 1850,
       kills: 3,
-      deaths: 3,
-      assists: 6,
-      items: starterOwned,
+      deaths: 0,
+      assists: 1,
+      creepScore: 88,
+      items: earlyOwned,
     },
+    allies: [
+      {
+        championId: 'sett',
+        championName: 'Sett',
+        summonerName: 'TheBossTop',
+        level: 7,
+        kills: 1,
+        deaths: 1,
+        assists: 1,
+        creepScore: 72,
+        items: [{ id: '1054', name: 'Escudo de Doran', price: 450, slot: 0 }],
+      },
+      {
+        championId: 'xinzhao',
+        championName: 'Xin Zhao',
+        summonerName: 'Seneschal',
+        level: 7,
+        kills: 2,
+        deaths: 0,
+        assists: 3,
+        creepScore: 58,
+        items: [{ id: '3044', name: 'Bacteriófago', price: 1100, slot: 0 }],
+      },
+      {
+        championId: 'ezreal',
+        championName: 'Ezreal',
+        summonerName: 'ArcaneShift',
+        level: 6,
+        kills: 1,
+        deaths: 1,
+        assists: 1,
+        creepScore: 76,
+        items: [{ id: '3070', name: 'Lágrima de la diosa', price: 400, slot: 0 }],
+      },
+      {
+        championId: 'karma',
+        championName: 'Karma',
+        summonerName: 'MantraQ',
+        level: 6,
+        kills: 0,
+        deaths: 1,
+        assists: 2,
+        creepScore: 14,
+        items: [{ id: '3865', name: 'Atlas mundial', price: 400, slot: 0 }],
+      },
+    ],
     enemies: [
       {
         championId: 'mordekaiser',
         championName: 'Mordekaiser',
         summonerName: 'IronRevenant',
-        level: 12,
-        kills: 3,
-        deaths: 2,
-        assists: 3,
-        creepScore: 162,
-        items: [{ id: '3116', name: 'Cetro de cristal de Rylai', price: 2600, slot: 0 }],
+        level: 7,
+        kills: 1,
+        deaths: 1,
+        assists: 0,
+        creepScore: 68,
+        items: [{ id: '1054', name: 'Escudo de Doran', price: 450, slot: 0 }],
       },
       {
         championId: 'lillia',
         championName: 'Lillia',
         summonerName: 'SleepyDeer',
-        level: 12,
-        kills: 4,
+        level: 6,
+        kills: 1,
         deaths: 2,
-        assists: 7,
-        creepScore: 158,
-        items: [{ id: '6653', name: 'Tormento de Liandry', price: 3000, slot: 0 }],
+        assists: 1,
+        creepScore: 54,
+        items: [{ id: '1001', name: 'Botas', price: 300, slot: 0 }],
       },
       {
-        championId: 'syndra',
-        championName: 'Syndra',
-        summonerName: 'DarkSovereign',
-        level: 14,
-        kills: 8,
-        deaths: 1,
-        assists: 4,
-        creepScore: 192,
-        items: [
-          { id: '3020', name: 'Botas de hechicero', price: 1100, slot: 0 },
-          { id: '6655', name: 'Eco de Luden', price: 2750, slot: 1 },
-          { id: '4645', name: 'Llamasombría', price: 3200, slot: 2 },
-        ],
+        championId: 'ahri',
+        championName: 'Ahri',
+        summonerName: 'NineTails',
+        level: 6,
+        kills: 0,
+        deaths: 3,
+        assists: 0,
+        creepScore: 58,
+        items: [{ id: '1056', name: 'Anillo de Doran', price: 400, slot: 0 }],
       },
       {
         championId: 'jinx',
         championName: 'Jinx',
         summonerName: 'HyperJinx',
-        level: 12,
-        kills: 6,
-        deaths: 2,
-        assists: 4,
-        creepScore: 184,
-        items: [
-          { id: '3031', name: 'Filo infinito', price: 3500, slot: 0 },
-          { id: '3085', name: 'Huracán de Runaan', price: 2650, slot: 1 },
-        ],
+        level: 6,
+        kills: 1,
+        deaths: 1,
+        assists: 0,
+        creepScore: 71,
+        items: [{ id: '1055', name: 'Espada de Doran', price: 450, slot: 0 }],
       },
       {
         championId: 'nami',
         championName: 'Nami',
         summonerName: 'Tidecaller',
-        level: 10,
-        kills: 1,
-        deaths: 2,
-        assists: 12,
-        creepScore: 22,
-        items: [{ id: '6617', name: 'Renovación de piedra lunar', price: 2200, slot: 0 }],
+        level: 5,
+        kills: 0,
+        deaths: 0,
+        assists: 1,
+        creepScore: 11,
+        items: [{ id: '3865', name: 'Atlas mundial', price: 400, slot: 0 }],
       },
     ],
   }
